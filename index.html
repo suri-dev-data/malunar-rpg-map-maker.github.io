@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Malunar — Cartógrafo de Destinos</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header id="topo">
+  <h1>MALUNAR <span>Cartógrafo de Destinos</span></h1>
+  <div class="acoes">
+    <button id="btnTema"     title="Alternar entre pergaminho e sombrio">Tema: Pergaminho</button>
+    <button id="btnEnquadrar" title="Centralizar o mapa">Enquadrar</button>
+    <button id="btnPng"      title="Exportar imagem em alta resolução">Exportar PNG</button>
+    <button id="btnSalvar"   title="Baixar o mundo em JSON">Salvar JSON</button>
+    <button id="btnCarregar" title="Carregar um mundo salvo">Carregar JSON</button>
+    <button id="btnReset" class="perigo" title="Voltar ao mundo original do documento">Restaurar</button>
+    <input type="file" id="arquivoJson" accept=".json" hidden>
+  </div>
+</header>
+
+<main>
+  <!-- ---------------- PAINEL ESQUERDO: CAMADAS ---------------- -->
+  <aside id="painelCamadas">
+    <h2>Camadas</h2>
+    <p class="dica">Cada camada tem opacidade e um <b>fator de tamanho</b> próprio.</p>
+    <div id="listaCamadas"></div>
+
+    <h2>Mundo</h2>
+    <div class="campo">
+      <label>Escala global das regiões <output id="outEscala">1.00</output></label>
+      <input type="range" id="rngEscala" min="0.4" max="2.2" step="0.01" value="1">
+    </div>
+    <div class="campo">
+      <label>Rugosidade das fronteiras <output id="outRug">0.55</output></label>
+      <input type="range" id="rngRug" min="0" max="1" step="0.01" value="0.55">
+    </div>
+    <div class="campo">
+      <label>Nível do mar <output id="outMar">1.00</output></label>
+      <input type="range" id="rngMar" min="0.3" max="2.5" step="0.01" value="1">
+    </div>
+    <div class="campo">
+      <label>Detalhe da malha <output id="outRes">5 px</output></label>
+      <input type="range" id="rngRes" min="3" max="12" step="1" value="5">
+    </div>
+    <div class="campo">
+      <label>Semente do relevo</label>
+      <div class="linha">
+        <input type="number" id="numSeed" value="20260810">
+        <button id="btnSeed" class="mini">Sortear</button>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="chkPontos" checked> Mostrar pontos de controle</label>
+
+    <h2>Legenda</h2>
+    <div id="legenda"></div>
+  </aside>
+
+  <!-- ---------------- MAPA ---------------- -->
+  <section id="areaMapa">
+    <canvas id="mapa"></canvas>
+    <div id="ajuda">Arraste os pontos para mover • Roda do mouse: zoom • Espaço + arrastar: deslocar</div>
+    <div id="tooltip"></div>
+  </section>
+
+  <!-- ---------------- PAINEL DIREITO: EDITOR ---------------- -->
+  <aside id="painelEditor">
+    <nav id="abas">
+      <button class="aba ativa" data-aba="regioes">Regiões</button>
+      <button class="aba" data-aba="cidades">Cidades</button>
+      <button class="aba" data-aba="fendas">Fendas</button>
+      <button class="aba" data-aba="poderes">Poderes</button>
+      <button class="aba" data-aba="aliancas">Alianças</button>
+    </nav>
+
+    <div class="painelAba ativa" id="aba-regioes">
+      <div class="barraBusca">
+        <input type="search" id="buscaRegiao" placeholder="Buscar região...">
+        <button id="addRegiao" class="mini primario">+ Região</button>
+      </div>
+      <div id="listaRegioes" class="lista"></div>
+    </div>
+
+    <div class="painelAba" id="aba-cidades">
+      <div class="barraBusca">
+        <input type="search" id="buscaCidade" placeholder="Buscar cidade...">
+        <button id="addCidade" class="mini primario">+ Cidade</button>
+      </div>
+      <div id="listaCidades" class="lista"></div>
+    </div>
+
+    <div class="painelAba" id="aba-fendas">
+      <div class="barraBusca">
+        <input type="search" id="buscaFenda" placeholder="Buscar fenda...">
+        <button id="addFenda" class="mini primario">+ Fenda</button>
+      </div>
+      <div id="listaFendas" class="lista"></div>
+    </div>
+
+    <div class="painelAba" id="aba-poderes">
+      <h3>Poderes políticos <button id="addPolitica" class="mini primario">+</button></h3>
+      <div id="listaPoliticas" class="lista"></div>
+      <h3>Religiões e cultos <button id="addReligiao" class="mini primario">+</button></h3>
+      <div id="listaReligioes" class="lista"></div>
+      <h3>Biomas <button id="addBioma" class="mini primario">+</button></h3>
+      <div id="listaBiomas" class="lista"></div>
+    </div>
+
+    <div class="painelAba" id="aba-aliancas">
+      <div class="barraBusca">
+        <span class="dica">Relações entre regiões</span>
+        <button id="addAlianca" class="mini primario">+ Relação</button>
+      </div>
+      <div id="listaAliancas" class="lista"></div>
+    </div>
+  </aside>
+</main>
+
+<script src="data/world.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
