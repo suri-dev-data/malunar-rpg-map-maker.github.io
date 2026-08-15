@@ -2,7 +2,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#191620">
 <title>Malunar — Cartógrafo de Destinos</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -20,6 +21,13 @@
     <input type="file" id="arquivoJson" accept=".json" hidden>
   </div>
 </header>
+
+<!-- Barra que só aparece em telas estreitas -->
+<nav id="barraMobile">
+  <button data-painel="#painelCamadas">Camadas</button>
+  <button data-painel="#painelEditor">Editar</button>
+  <button id="btnEnquadrarM">Enquadrar</button>
+</nav>
 
 <main>
   <!-- ---------------- PAINEL ESQUERDO: CAMADAS ---------------- -->
@@ -61,7 +69,7 @@
   <!-- ---------------- MAPA ---------------- -->
   <section id="areaMapa">
     <canvas id="mapa"></canvas>
-    <div id="ajuda">Arraste os pontos para mover • Roda do mouse: zoom • Espaço + arrastar: deslocar</div>
+    <div id="ajuda">Arraste os pontos para mover &bull; Roda do mouse: zoom &bull; Espaço + arrastar: deslocar</div>
     <div id="tooltip"></div>
   </section>
 
@@ -117,6 +125,8 @@
     </div>
   </aside>
 </main>
+
+<div id="backdrop"></div>
 
 <script src="data/world.js"></script>
 <script src="js/engine.js"></script>

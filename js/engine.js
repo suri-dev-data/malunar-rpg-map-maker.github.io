@@ -52,11 +52,12 @@ const FOSSO_ILHA = 1.85;
  * Constrói a malha e todas as partições de camada.
  * @param {object} world  Objeto MALUNAR_WORLD
  * @param {object} escalas  { bioma, politica, religiao } fatores de tamanho por camada
+ * @param {number} [resOverride]  resolução alternativa (modo rascunho, para arrastar)
  */
-function buildGrid(world, escalas) {
+function buildGrid(world, escalas, resOverride) {
   const W = world.meta.largura;
   const H = world.meta.altura;
-  const res = Math.max(2, world.meta.resolucao | 0);
+  const res = Math.max(2, (resOverride || world.meta.resolucao) | 0);
   const cols = Math.ceil(W / res);
   const rows = Math.ceil(H / res);
   const seed = world.meta.seed | 0;

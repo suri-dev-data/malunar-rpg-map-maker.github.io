@@ -85,6 +85,10 @@ class MapRenderer {
     this.gridSujo = true;
     this.cacheCampos = {};
     this.mostrarPontos = true;
+    // Modo rascunho: malha mais grossa e cache sem supersampling enquanto o
+    // usuário arrasta uma região. Essencial para não travar no celular.
+    this.rascunho = false;
+    this.toque = false;
   }
 
   get t() { return TEMAS[this.tema]; }
@@ -101,7 +105,10 @@ class MapRenderer {
       politica: this.camadas.politica.fator,
       religiao: this.camadas.religiao.fator
     };
-    this.grid = buildGrid(this.world, esc);
+    const resRascunho = this.rascunho
+      ? Math.max(9, (this.world.meta.resolucao | 0) * 2)
+      : 0;
+    this.grid = buildGrid(this.world, esc, resRascunho);
     this.centroides = regionCentroids(this.grid, "bioma");
     this.centroidesPol = regionCentroids(this.grid, "politica");
     this.centroidesRel = regionCentroids(this.grid, "religiao");
@@ -114,55 +121,78 @@ class MapRenderer {
   _pintarCampos() {
     const g = this.grid, t = this.t;
     // Supersampling do cache: alto em mundos pequenos, moderado em mundos grandes
-    // (evita estourar a memória com três canvas gigantes).
-    const esc = Math.max(1, Math.min(2, 2600 / g.W));
+    // (evita estourar a memória com três canvas gigantes — inclusive no celular).
+    const telaPequena = typeof window !== "undefined" && window.innerWidth <= 900;
+    const esc = (this.rascunho || telaPequena)
+      ? 1
+      : Math.max(1, Math.min(2, 2600 / g.W));
     const mk = () => {
       const c = document.createElement("canvas");
       c.width = g.W * esc; c.height = g.H * esc;
       return c;
     };
 
-    // --- bioma ---
-    const cb = mk(), xb = cb.getContext("2d");
-    xb.imageSmoothingEnabled = false;
-    const biomas = this.world.biomas;
-    for (let gy = 0; gy < g.rows; gy++) {
-      for (let gx = 0; gx < g.cols; gx++) {
-        const idx = gy * g.cols + gx;
-        if (!g.land[idx]) continue;
-        const r = g.regioes[g.owner.bioma[idx]];
-        const b = biomas[r.bioma] || biomas.pradaria;
-        let c = ajusta(hexToRgb(b.cor), t.saturacaoBioma, t.brilhoBioma);
-        // sombreamento de relevo
-        const e = Math.min(1, g.elev[idx]);
-        const escuro = ajusta(hexToRgb(b.corEscura), t.saturacaoBioma, t.brilhoBioma);
-        c = mix(escuro, c, 0.35 + e * 0.65);
-        xb.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-        xb.fillRect(gx * g.res * esc, gy * g.res * esc, g.res * esc + 1, g.res * esc + 1);
-      }
-    }
-    this.cacheCampos.bioma = cb;
+    const passo = g.res * esc;
 
-    // --- influência política e religiosa ---
-    const pintarInfluencia = (campo, chave, tabela) => {
+    /**
+     * Pinta um campo agrupando células vizinhas de mesma cor numa única
+     * chamada (run-length). Reduz de ~60 mil para ~3 mil retângulos por
+     * camada — é o que mantém o mapa fluido no celular.
+     */
+    const pintarCampo = (chaveDe, corDe) => {
       const c = mk(), x = c.getContext("2d");
       x.imageSmoothingEnabled = false;
-      const own = g.owner[campo];
       for (let gy = 0; gy < g.rows; gy++) {
-        for (let gx = 0; gx < g.cols; gx++) {
+        let inicio = -1, chaveAtual = -1;
+        for (let gx = 0; gx <= g.cols; gx++) {
           const idx = gy * g.cols + gx;
-          if (!g.land[idx]) continue;
-          const r = g.regioes[own[idx]];
-          const info = tabela[r[chave]] || { cor: "#888888" };
-          const col = hexToRgb(info.cor);
-          x.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
-          x.fillRect(gx * g.res * esc, gy * g.res * esc, g.res * esc + 1, g.res * esc + 1);
+          const k = (gx < g.cols && g.land[idx]) ? chaveDe(idx) : -1;
+          if (k !== chaveAtual) {
+            if (inicio >= 0 && chaveAtual >= 0) {
+              x.fillStyle = corDe(chaveAtual);
+              x.fillRect(inicio * passo, gy * passo, (gx - inicio) * passo + 1, passo + 1);
+            }
+            inicio = gx;
+            chaveAtual = k;
+          }
         }
       }
       return c;
     };
-    this.cacheCampos.politica = pintarInfluencia("politica", "politica", this.world.politicas);
-    this.cacheCampos.religiao = pintarInfluencia("religiao", "religiao", this.world.religioes);
+
+    // --- bioma: dono + faixa de relevo (8 níveis, para as faixas se agruparem) ---
+    const biomas = this.world.biomas;
+    const NIVEIS = 8;
+    const memo = new Map();
+    this.cacheCampos.bioma = pintarCampo(
+      idx => g.owner.bioma[idx] * NIVEIS + Math.min(NIVEIS - 1, (g.elev[idx] * NIVEIS) | 0),
+      k => {
+        let s = memo.get(k);
+        if (s) return s;
+        const r = g.regioes[(k / NIVEIS) | 0];
+        const b = biomas[r.bioma] || biomas.pradaria;
+        const nivel = (k % NIVEIS) / (NIVEIS - 1);
+        const claro = ajusta(hexToRgb(b.cor), t.saturacaoBioma, t.brilhoBioma);
+        const escuro = ajusta(hexToRgb(b.corEscura), t.saturacaoBioma, t.brilhoBioma);
+        const c = mix(escuro, claro, 0.35 + nivel * 0.65);
+        s = `rgb(${c[0]},${c[1]},${c[2]})`;
+        memo.set(k, s);
+        return s;
+      }
+    );
+
+    // --- influência política e religiosa (só se a camada estiver ligada) ---
+    const pintarInfluencia = (campo, chave, tabela) => {
+      const own = g.owner[campo];
+      return pintarCampo(
+        idx => own[idx],
+        i => (tabela[g.regioes[i][chave]] || { cor: "#888888" }).cor
+      );
+    };
+    this.cacheCampos.politica = this.camadas.politica.visivel
+      ? pintarInfluencia("politica", "politica", this.world.politicas) : null;
+    this.cacheCampos.religiao = this.camadas.religiao.visivel
+      ? pintarInfluencia("religiao", "religiao", this.world.religioes) : null;
   }
 
   /* ---------- vetores em cache ---------- */
@@ -180,6 +210,18 @@ class MapRenderer {
     this.pathPolitica = toPath(extractBorders(g, "politica", true));
     this.pathReligiao = toPath(extractBorders(g, "religiao", true));
     this.pathCosta = toPath(extractCoast(g));
+
+    // Textura do oceano pré-calculada uma única vez: sem isso seriam
+    // ~13 mil avaliações de ruído a cada quadro ao arrastar o mapa.
+    const W = this.world.meta.largura, H = this.world.meta.altura;
+    const p = new Path2D();
+    for (let y = 0; y < H; y += 14) {
+      for (let x = 0; x <= W; x += 12) {
+        const o = (fbm(x * 0.02, y * 0.02, this.world.meta.seed + 4001, 3) - 0.5) * 5;
+        if (x === 0) p.moveTo(x, y + o); else p.lineTo(x, y + o);
+      }
+    }
+    this.pathOceano = p;
   }
 
   /* ---------- transformação de tela ---------- */
@@ -213,6 +255,11 @@ class MapRenderer {
   /* ---------- desenho ---------- */
   desenhar() {
     if (this.gridSujo || !this.grid) this.reconstruir();
+    // Camada de influência ligada agora e ainda sem cache: pinta sob demanda.
+    if ((this.camadas.politica.visivel && !this.cacheCampos.politica) ||
+        (this.camadas.religiao.visivel && !this.cacheCampos.religiao)) {
+      this._pintarCampos();
+    }
     const ctx = this.ctx, t = this.t, W = this.world.meta.largura, H = this.world.meta.altura;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -271,20 +318,14 @@ class MapRenderer {
     ctx.strokeRect(0, 0, W, H);
   }
 
-  _oceanoTexturado(ctx, W, H) {
+  _oceanoTexturado(ctx) {
+    if (!this.pathOceano) return;
     const t = this.t;
     ctx.save();
     ctx.strokeStyle = t.tintaSuave;
     ctx.globalAlpha = this.tema === "pergaminho" ? 0.10 : 0.07;
     ctx.lineWidth = 0.7;
-    for (let y = 0; y < H; y += 14) {
-      ctx.beginPath();
-      for (let x = 0; x <= W; x += 12) {
-        const o = (fbm(x * 0.02, y * 0.02, this.world.meta.seed + 4001, 3) - 0.5) * 5;
-        if (x === 0) ctx.moveTo(x, y + o); else ctx.lineTo(x, y + o);
-      }
-      ctx.stroke();
-    }
+    ctx.stroke(this.pathOceano);
     ctx.restore();
   }
 
@@ -501,10 +542,11 @@ class MapRenderer {
   _pontosRegiao(ctx) {
     const k = this.view.k;
     ctx.save();
+    const raio = this.toque ? 1.9 : 1;   // ponto maior quando se usa o dedo
     for (const r of this.world.regioes) {
       const sel = this.selecionado && this.selecionado.tipo === "regiao" && this.selecionado.id === r.id;
       ctx.beginPath();
-      ctx.arc(r.x, r.y, (sel ? 5 : 3) / k, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, (sel ? 5 : 3) * raio / k, 0, Math.PI * 2);
       ctx.fillStyle = sel ? "#e0483c" : "rgba(255,255,255,0.75)";
       ctx.strokeStyle = "rgba(0,0,0,0.75)";
       ctx.lineWidth = 1 / k;
@@ -531,9 +573,11 @@ class MapRenderer {
   }
 
   /* ---------- interação ---------- */
-  acharEm(x, y) {
+  /** @param {number} [folga] multiplicador do alvo de toque (2 no dedo, 1 no mouse) */
+  acharEm(x, y, folga) {
     const k = this.view.k;
-    const tolC = 12 / k, tolR = 10 / k;
+    const f = folga || 1;
+    const tolC = 12 * f / k, tolR = 10 * f / k;
     for (const c of this.world.cidades) {
       const p = this.posCidade(c);
       if (Math.hypot(p.x - x, p.y - y) < tolC) return { tipo: "cidade", id: c.id };

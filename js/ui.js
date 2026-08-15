@@ -18,6 +18,24 @@ function pintar() {
 }
 function reconstruir() { R.marcarSujo(); pintar(); }
 
+/**
+ * Enquanto o dedo/mouse desliza, reconstrói em modo rascunho (malha grossa);
+ * ao soltar, refaz na qualidade cheia. É o que mantém os controles
+ * respondendo de imediato no celular.
+ */
+function reconstruirSuave() {
+  R.rascunho = true;
+  reconstruir();
+}
+function fimDoDeslize() {
+  if (R.rascunho) { R.rascunho = false; reconstruir(); }
+}
+function ligarDeslize(input) {
+  input.addEventListener("change", fimDoDeslize);
+  input.addEventListener("pointerup", fimDoDeslize);
+  input.addEventListener("pointercancel", fimDoDeslize);
+}
+
 /* =============================================================
    PAINEL DE CAMADAS
    ============================================================= */
@@ -65,8 +83,9 @@ function montarCamadas() {
         const tipo = e.target.dataset.tipo;
         c[tipo] = v;
         e.target.nextElementSibling.textContent = tipo === "fator" ? v.toFixed(2) + "×" : v.toFixed(2);
-        if (tipo === "fator" && CAMADA_RECONSTROI[id]) reconstruir(); else pintar();
+        if (tipo === "fator" && CAMADA_RECONSTROI[id]) reconstruirSuave(); else pintar();
       };
+      if (inp.dataset.tipo === "fator" && CAMADA_RECONSTROI[id]) ligarDeslize(inp);
     });
     box.appendChild(div);
   }
@@ -88,10 +107,11 @@ function ligarGlobais() {
   $("#outRes").textContent = res.value + " px";
   $("#outMar").textContent = (+mar.value).toFixed(2);
 
-  esc.oninput = e => { world.meta.escalaGlobal = +e.target.value; $("#outEscala").textContent = (+e.target.value).toFixed(2); reconstruir(); };
-  rug.oninput = e => { world.meta.rugosidade = +e.target.value; $("#outRug").textContent = (+e.target.value).toFixed(2); reconstruir(); };
-  mar.oninput = e => { world.meta.nivelMar = +e.target.value; $("#outMar").textContent = (+e.target.value).toFixed(2); reconstruir(); };
-  res.oninput = e => { world.meta.resolucao = +e.target.value; $("#outRes").textContent = e.target.value + " px"; reconstruir(); };
+  esc.oninput = e => { world.meta.escalaGlobal = +e.target.value; $("#outEscala").textContent = (+e.target.value).toFixed(2); reconstruirSuave(); };
+  rug.oninput = e => { world.meta.rugosidade = +e.target.value; $("#outRug").textContent = (+e.target.value).toFixed(2); reconstruirSuave(); };
+  mar.oninput = e => { world.meta.nivelMar = +e.target.value; $("#outMar").textContent = (+e.target.value).toFixed(2); reconstruirSuave(); };
+  res.oninput = e => { world.meta.resolucao = +e.target.value; $("#outRes").textContent = e.target.value + " px"; reconstruirSuave(); };
+  [esc, rug, mar, res].forEach(ligarDeslize);
   seed.onchange = e => { world.meta.seed = +e.target.value | 0; reconstruir(); };
   $("#btnSeed").onclick = () => {
     world.meta.seed = Math.floor(Math.random() * 9e7);
@@ -239,8 +259,9 @@ function montarRegioes() {
         if (campo === "bioma") el.querySelector(".bolinha").style.background = (world.biomas[v] || {}).cor || "#888";
         if (campo === "politica") el.querySelector(".tag").textContent = (world.politicas[v] || {}).nome || "—";
         if (["bioma", "politica", "religiao"].includes(campo)) montarLegenda();
-        reconstruir();
+        if (inp.type === "range") reconstruirSuave(); else reconstruir();
       });
+      if (inp.type === "range") ligarDeslize(inp);
     });
 
     el.querySelector('[data-acao="focar"]').onclick = () => centralizarEm(r.x, r.y);
@@ -556,29 +577,51 @@ function ligarAdicoes() {
    INTERAÇÃO COM O MAPA
    ============================================================= */
 let arrastando = null, panning = false, ultimo = null, espaco = false;
+const ponteiros = new Map();     // pinça: todos os dedos ativos
+let pinca = null;
+let inicioToque = null, moveu = 0;
+
+const ehCelular = () => window.innerWidth <= 900;
+const dedo = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+R.toque = dedo;
 
 function centralizarEm(x, y) {
-  R.view.k = Math.max(R.view.k, 1.6);
+  R.view.k = Math.max(R.view.k, ehCelular() ? 1.0 : 1.6);
   R.view.x = R.larguraTela / 2 - x * R.view.k;
   R.view.y = R.alturaTela / 2 - y * R.view.k;
   pintar();
+  if (ehCelular()) fecharPaineis();
 }
 
 canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId);
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  ponteiros.set(e.pointerId, { x: px, y: py });
   ultimo = { x: px, y: py };
+  inicioToque = { x: px, y: py };
+  moveu = 0;
+
+  // Dois dedos: entra em modo pinça e cancela qualquer arrasto em andamento.
+  if (ponteiros.size >= 2) {
+    if (arrastando) { R.rascunho = false; reconstruir(); }
+    arrastando = null;
+    panning = false;
+    pinca = null;
+    canvas.classList.remove("arrastando");
+    return;
+  }
 
   if (e.button === 1 || espaco || e.shiftKey) { panning = true; canvas.classList.add("arrastando"); return; }
 
   const m = R.telaParaMundo(px, py);
-  const alvo = R.acharEm(m.x, m.y);
+  const alvo = R.acharEm(m.x, m.y, e.pointerType === "mouse" ? 1 : 2.2);
   if (alvo) {
     R.selecionado = alvo;
     if (alvo.tipo === "regiao") {
       const r = world.regioes.find(x => x.id === alvo.id);
-      if (Math.hypot(r.x - m.x, r.y - m.y) < 14 / R.view.k) {
+      const alcance = (e.pointerType === "mouse" ? 14 : 30) / R.view.k;
+      if (Math.hypot(r.x - m.x, r.y - m.y) < alcance) {
         arrastando = alvo;                    // pegou o ponto de controle: move a região
       } else {
         panning = true;                       // clicou no território: apenas seleciona e desloca o mapa
@@ -597,6 +640,27 @@ canvas.addEventListener("pointerdown", e => {
 canvas.addEventListener("pointermove", e => {
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  if (ponteiros.has(e.pointerId)) ponteiros.set(e.pointerId, { x: px, y: py });
+  if (inicioToque) moveu = Math.max(moveu, Math.hypot(px - inicioToque.x, py - inicioToque.y));
+
+  // ---- pinça: dois dedos dão zoom e deslocam ao mesmo tempo ----
+  if (ponteiros.size >= 2) {
+    const [a, b] = Array.from(ponteiros.values());
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    const meio = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (pinca && pinca.dist > 0) {
+      const antes = R.telaParaMundo(meio.x, meio.y);
+      R.view.k = Math.max(0.12, Math.min(14, R.view.k * (dist / pinca.dist)));
+      const depois = R.telaParaMundo(meio.x, meio.y);
+      R.view.x += (depois.x - antes.x) * R.view.k;
+      R.view.y += (depois.y - antes.y) * R.view.k;
+      R.view.x += meio.x - pinca.meio.x;
+      R.view.y += meio.y - pinca.meio.y;
+      pintar();
+    }
+    pinca = { dist, meio };
+    return;
+  }
 
   if (panning && ultimo) {
     R.view.x += px - ultimo.x;
@@ -611,6 +675,7 @@ canvas.addEventListener("pointermove", e => {
     if (arrastando.tipo === "regiao") {
       const r = world.regioes.find(x => x.id === arrastando.id);
       r.x = Math.round(m.x); r.y = Math.round(m.y);
+      R.rascunho = true;             // malha grossa enquanto arrasta: fluido no celular
       reconstruir();
     } else if (arrastando.tipo === "fenda") {
       const f = world.fendas.find(x => x.id === arrastando.id);
@@ -626,17 +691,39 @@ canvas.addEventListener("pointermove", e => {
     return;
   }
 
-  mostrarTooltip(px, py);
+  if (e.pointerType === "mouse") mostrarTooltip(px, py);
 });
 
 function terminar(e) {
-  if (arrastando) { atualizarCamposDoItem(arrastando); arrastando = null; }
+  if (e && ponteiros.has(e.pointerId)) ponteiros.delete(e.pointerId);
+  if (ponteiros.size < 2) pinca = null;
+  if (ponteiros.size > 0) return;          // ainda há dedo na tela
+
+  const eraArrasto = arrastando;
+  if (arrastando) {
+    atualizarCamposDoItem(arrastando);
+    arrastando = null;
+    if (R.rascunho) { R.rascunho = false; reconstruir(); }   // volta à qualidade cheia
+  }
   panning = false;
   ultimo = null;
   canvas.classList.remove("arrastando");
+
+  // Toque curto no celular: abre o editor já no item tocado.
+  if (!eraArrasto && moveu < 10 && R.selecionado && ehCelular()) {
+    abrirPainel("#painelEditor");
+  }
+  if (e && e.pointerType !== "mouse" && moveu < 10 && R.selecionado) {
+    const rect = canvas.getBoundingClientRect();
+    mostrarTooltip(e.clientX - rect.left, e.clientY - rect.top);
+    clearTimeout(tip._t);
+    tip._t = setTimeout(() => { tip.style.display = "none"; }, 2600);
+  }
+  inicioToque = null;
 }
 canvas.addEventListener("pointerup", terminar);
 canvas.addEventListener("pointercancel", terminar);
+canvas.addEventListener("lostpointercapture", e => { if (ponteiros.has(e.pointerId)) terminar(e); });
 
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
@@ -669,7 +756,7 @@ window.addEventListener("keyup", e => { if (e.code === "Space") espaco = false; 
 const tip = $("#tooltip");
 function mostrarTooltip(px, py) {
   const m = R.telaParaMundo(px, py);
-  const alvo = R.acharEm(m.x, m.y);
+  const alvo = R.acharEm(m.x, m.y, dedo ? 2.2 : 1);
   if (!alvo) { tip.style.display = "none"; return; }
   let html = "";
   if (alvo.tipo === "regiao") {
@@ -807,6 +894,54 @@ $("#btnReset").onclick = () => {
 };
 
 /* =============================================================
+   GAVETAS DE CELULAR
+   ============================================================= */
+const backdrop = $("#backdrop");
+
+function abrirPainel(seletor) {
+  $$("aside").forEach(a => a.classList.toggle("aberto", "#" + a.id === seletor));
+  $$("#barraMobile button[data-painel]").forEach(b =>
+    b.classList.toggle("ativo", b.dataset.painel === seletor));
+  backdrop.classList.add("ativo");
+}
+function fecharPaineis() {
+  $$("aside").forEach(a => a.classList.remove("aberto"));
+  $$("#barraMobile button[data-painel]").forEach(b => b.classList.remove("ativo"));
+  backdrop.classList.remove("ativo");
+}
+function alternarPainel(seletor) {
+  const aberto = $(seletor).classList.contains("aberto");
+  aberto ? fecharPaineis() : abrirPainel(seletor);
+}
+
+$$("#barraMobile button[data-painel]").forEach(b => {
+  b.onclick = () => alternarPainel(b.dataset.painel);
+});
+$("#btnEnquadrarM").onclick = () => { fecharPaineis(); R.enquadrar(); pintar(); };
+backdrop.onclick = fecharPaineis;
+
+// Arrastar a gaveta para baixo pela alça fecha o painel
+$$("aside").forEach(a => {
+  let y0 = null;
+  a.addEventListener("pointerdown", e => {
+    if (!ehCelular()) return;
+    if (e.clientY - a.getBoundingClientRect().top < 30) y0 = e.clientY;
+  });
+  a.addEventListener("pointermove", e => {
+    if (y0 != null && e.clientY - y0 > 60) { fecharPaineis(); y0 = null; }
+  });
+  a.addEventListener("pointerup", () => { y0 = null; });
+});
+
+window.addEventListener("keydown", e => { if (e.key === "Escape") fecharPaineis(); });
+
+function ajustarAjuda() {
+  $("#ajuda").innerHTML = dedo
+    ? "Toque para selecionar &bull; Pinça para zoom &bull; Arraste o ponto para mover"
+    : "Arraste os pontos para mover &bull; Roda do mouse: zoom &bull; Espaço + arrastar: deslocar";
+}
+
+/* =============================================================
    BOOT
    ============================================================= */
 function montarTudo() {
@@ -818,16 +953,22 @@ function montarTudo() {
   montarLegenda();
 }
 
+let larguraAnterior = window.innerWidth;
 function redimensionar() {
   R.ajustarTamanho();
+  // Ao girar o aparelho ou mudar muito de largura, reenquadra o mapa.
+  if (Math.abs(window.innerWidth - larguraAnterior) > 80 || ehCelular()) R.enquadrar();
+  larguraAnterior = window.innerWidth;
   pintar();
 }
 window.addEventListener("resize", redimensionar);
+window.addEventListener("orientationchange", () => setTimeout(redimensionar, 250));
 
 montarCamadas();
 ligarGlobais();
 ligarAdicoes();
 montarTudo();
+ajustarAjuda();
 R.ajustarTamanho();
 R.reconstruir();
 R.enquadrar();
