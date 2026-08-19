@@ -175,6 +175,32 @@ function novoId(prefixo) {
 function abrirItem(el) {
   el.classList.toggle("aberto");
 }
+function garantirDocumento(item) {
+  if (!item.documento) item.documento = { url: "", topico: "" };
+  return item.documento;
+}
+function urlDoDocumento(item) {
+  const documento = item && item.documento;
+  if (!documento || !documento.url) return null;
+  try {
+    const url = new URL(documento.url, document.baseURI);
+    if (!["http:", "https:", "file:"].includes(url.protocol)) return null;
+    if (documento.topico) url.hash = documento.topico.replace(/^#/, "");
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+function abrirDocumentoDoAlvo(alvo) {
+  if (!alvo || !["regiao", "cidade"].includes(alvo.tipo)) return false;
+  const item = alvo.tipo === "regiao"
+    ? world.regioes.find(r => r.id === alvo.id)
+    : world.cidades.find(c => c.id === alvo.id);
+  const url = urlDoDocumento(item);
+  if (!url) return false;
+  window.open(url, "_blank", "noopener");
+  return true;
+}
 
 /* =============================================================
    ABA REGIÕES
@@ -188,6 +214,7 @@ function montarRegioes() {
   if (!lista.length) { box.innerHTML = `<div class="vazio">Nenhuma região encontrada.</div>`; return; }
 
   for (const r of lista) {
+    const documento = garantirDocumento(r);
     const bioma = world.biomas[r.bioma] || { cor: "#888", nome: "?" };
     const pol = world.politicas[r.politica] || { nome: "—" };
     const el = document.createElement("div");
@@ -226,6 +253,8 @@ function montarRegioes() {
 
           <div class="full"><span class="rot">Raças</span><input type="text" data-c="racas" value="${(r.racas || []).join(", ")}"></div>
           <div class="full"><span class="rot">Anotação</span><textarea data-c="nota">${r.nota || ""}</textarea></div>
+          <div class="full"><span class="rot">Documento Word / página</span><input type="url" data-c="documentoUrl" placeholder="https://.../documento.docx" value="${(documento.url || "").replace(/"/g, "&quot;")}"></div>
+          <div class="full"><span class="rot">Tópico ou âncora</span><input type="text" data-c="documentoTopico" placeholder="monte-do-ouro" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
         </div>
         <div class="rodapeItem">
           <button class="mini" data-acao="focar">Centralizar</button>
@@ -248,6 +277,10 @@ function montarRegioes() {
         let v = e.target.value;
         if (["peso", "pesoPolitico", "pesoReligioso", "x", "y"].includes(campo)) v = parseFloat(v);
         if (campo === "racas") v = v.split(",").map(s => s.trim()).filter(Boolean);
+        if (campo === "documentoUrl" || campo === "documentoTopico") {
+          documento[campo === "documentoUrl" ? "url" : "topico"] = v.trim();
+          return;
+        }
         if (campo === "ilha") {
           v = e.target.checked;
           el.querySelector(".tagIlha").hidden = !v;
@@ -301,6 +334,7 @@ function montarCidades() {
   if (!lista.length) { box.innerHTML = `<div class="vazio">Nenhuma cidade encontrada.</div>`; return; }
 
   for (const c of lista) {
+    const documento = garantirDocumento(c);
     const reg = world.regioes.find(r => r.id === c.regiao);
     const el = document.createElement("div");
     el.className = "item" + (abertos.has(c.id) ? " aberto" : "") +
@@ -322,6 +356,8 @@ function montarCidades() {
           <div><span class="rot">Deslocamento X</span><input type="number" data-c="dx" value="${c.dx || 0}"></div>
           <div><span class="rot">Deslocamento Y</span><input type="number" data-c="dy" value="${c.dy || 0}"></div>
           <div class="full"><span class="rot">Anotação</span><textarea data-c="nota">${c.nota || ""}</textarea></div>
+          <div class="full"><span class="rot">Documento Word / página</span><input type="url" data-c="documentoUrl" placeholder="https://.../documento.docx" value="${(documento.url || "").replace(/"/g, "&quot;")}"></div>
+          <div class="full"><span class="rot">Tópico ou âncora</span><input type="text" data-c="documentoTopico" placeholder="monte-do-ouro-cidade" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
         </div>
         <div class="rodapeItem">
           <button class="mini" data-acao="focar">Centralizar</button>
@@ -339,6 +375,10 @@ function montarCidades() {
       inp.addEventListener("change", e => {
         let v = e.target.value;
         if (["dx", "dy"].includes(inp.dataset.c)) v = parseFloat(v) || 0;
+        if (inp.dataset.c === "documentoUrl" || inp.dataset.c === "documentoTopico") {
+          documento[inp.dataset.c === "documentoUrl" ? "url" : "topico"] = v.trim();
+          return;
+        }
         c[inp.dataset.c] = v;
         if (inp.dataset.c === "nome") el.querySelector(".nome").textContent = v;
         if (inp.dataset.c === "tipo") el.querySelector(".tag").textContent = TIPOS_CIDADE[v];
@@ -709,11 +749,14 @@ function terminar(e) {
   ultimo = null;
   canvas.classList.remove("arrastando");
 
-  // Toque curto no celular: abre o editor já no item tocado.
-  if (!eraArrasto && moveu < 10 && R.selecionado && ehCelular()) {
+  const cliqueCurto = moveu < 10 && R.selecionado;
+  const abriuDocumento = cliqueCurto && abrirDocumentoDoAlvo(R.selecionado);
+
+  // Sem documento configurado, toque curto no celular abre o editor.
+  if (cliqueCurto && !abriuDocumento && ehCelular()) {
     abrirPainel("#painelEditor");
   }
-  if (e && e.pointerType !== "mouse" && moveu < 10 && R.selecionado) {
+  if (e && e.pointerType !== "mouse" && cliqueCurto) {
     const rect = canvas.getBoundingClientRect();
     mostrarTooltip(e.clientX - rect.left, e.clientY - rect.top);
     clearTimeout(tip._t);
