@@ -618,12 +618,89 @@ function ligarAdicoes() {
    ============================================================= */
 let arrastando = null, panning = false, ultimo = null, espaco = false;
 const ponteiros = new Map();     // pinça: todos os dedos ativos
+const menuMapa = document.getElementById("menuMapa");
 let pinca = null;
 let inicioToque = null, moveu = 0;
 
 const ehCelular = () => window.innerWidth <= 900;
 const dedo = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 R.toque = dedo;
+
+/* ---- menu de contexto do mapa (botão direito / toque longo) ---- */
+function itemDoAlvo(alvo) {
+  if (!alvo) return null;
+  if (alvo.tipo === "regiao") return world.regioes.find(r => r.id === alvo.id) || null;
+  if (alvo.tipo === "cidade") return world.cidades.find(c => c.id === alvo.id) || null;
+  if (alvo.tipo === "fenda")  return world.fendas.find(f => f.id === alvo.id) || null;
+  return null;
+}
+
+function fecharMenuContexto() {
+  if (!menuMapa || menuMapa.hidden) return;
+  menuMapa.hidden = true;
+}
+
+function mostrarMenuContexto(px, py) {
+  menuMapa.hidden = false;                       // precisa estar visível para medir
+  const rect = canvas.getBoundingClientRect();
+  const maxX = Math.max(6, rect.width  - menuMapa.offsetWidth  - 6);
+  const maxY = Math.max(6, rect.height - menuMapa.offsetHeight - 6);
+  menuMapa.style.left = Math.min(Math.max(6, px + 4), maxX) + "px";
+  menuMapa.style.top  = Math.min(Math.max(6, py + 4), maxY) + "px";
+}
+
+function abrirMenuContextoDoEvento(e) {
+  if (!menuMapa) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  const m = R.telaParaMundo(px, py);
+  const alvo = R.acharEm(m.x, m.y, R.toque ? 2.2 : 1);
+
+  R.selecionado = alvo || null;
+  if (alvo) sincronizarSelecao();
+  pintar();
+  tip.style.display = "none";
+
+  const item = itemDoAlvo(alvo);
+  const url  = urlDoDocumento(item);
+  const titulo = menuMapa.querySelector(".titulo");
+  const btnDoc = menuMapa.querySelector('[data-menu="abrir-documento"]');
+  if (titulo) titulo.textContent = item ? (item.nome || "Sem nome") : "Nenhum item aqui";
+  if (btnDoc) {
+    btnDoc.disabled = !url;
+    btnDoc.title = url || "Configure o link do documento na aba do item";
+  }
+
+  mostrarMenuContexto(px, py);
+}
+
+menuMapa?.addEventListener("pointerdown", e => e.stopPropagation());
+menuMapa?.addEventListener("contextmenu", e => e.preventDefault());
+
+menuMapa?.addEventListener("click", e => {
+  const botao = e.target.closest("button[data-menu]");
+  if (!botao || botao.disabled) return;
+  e.preventDefault();
+
+  if (botao.dataset.menu === "abrir-documento") abrirDocumentoDoAlvo(R.selecionado);
+  fecharMenuContexto();
+});
+
+// Clique fora (em qualquer lugar da página) fecha o menu; um novo botão
+// direito sobre o mapa reabre logo em seguida, no evento "contextmenu".
+document.addEventListener("pointerdown", e => {
+  if (menuMapa && !menuMapa.hidden && !menuMapa.contains(e.target)) fecharMenuContexto();
+}, true);
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && menuMapa && !menuMapa.hidden) {
+    e.preventDefault();
+    fecharMenuContexto();
+  }
+});
+
+window.addEventListener("blur", fecharMenuContexto);
+window.addEventListener("resize", fecharMenuContexto);
 
 function centralizarEm(x, y) {
   R.view.k = Math.max(R.view.k, ehCelular() ? 1.0 : 1.6);
@@ -649,6 +726,14 @@ canvas.addEventListener("pointerdown", e => {
     panning = false;
     pinca = null;
     canvas.classList.remove("arrastando");
+    return;
+  }
+
+  // Botão direito não arrasta nem desloca: o menu abre no evento "contextmenu".
+  if (e.button === 2) {
+    ponteiros.delete(e.pointerId);
+    try { canvas.releasePointerCapture(e.pointerId); } catch {}
+    inicioToque = null;
     return;
   }
 
@@ -739,6 +824,7 @@ function terminar(e) {
   if (ponteiros.size < 2) pinca = null;
   if (ponteiros.size > 0) return;          // ainda há dedo na tela
 
+  const cliqueDireito = e && e.button === 2;
   const eraArrasto = arrastando;
   if (arrastando) {
     atualizarCamposDoItem(arrastando);
@@ -749,11 +835,13 @@ function terminar(e) {
   ultimo = null;
   canvas.classList.remove("arrastando");
 
-  const cliqueCurto = moveu < 10 && R.selecionado;
-  const abriuDocumento = cliqueCurto && abrirDocumentoDoAlvo(R.selecionado);
+  if (cliqueDireito || (menuMapa && !menuMapa.hidden)) { inicioToque = null; return; }
 
-  // Sem documento configurado, toque curto no celular abre o editor.
-  if (cliqueCurto && !abriuDocumento && ehCelular()) {
+  const cliqueCurto = moveu < 10 && R.selecionado;
+
+  // O catálogo agora abre pelo menu do botão direito; o toque curto no
+  // celular continua abrindo o editor do item.
+  if (cliqueCurto && ehCelular()) {
     abrirPainel("#painelEditor");
   }
   if (e && e.pointerType !== "mouse" && cliqueCurto) {
@@ -767,9 +855,14 @@ function terminar(e) {
 canvas.addEventListener("pointerup", terminar);
 canvas.addEventListener("pointercancel", terminar);
 canvas.addEventListener("lostpointercapture", e => { if (ponteiros.has(e.pointerId)) terminar(e); });
+canvas.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  abrirMenuContextoDoEvento(e);
+});
 
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
+  fecharMenuContexto();
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left, py = e.clientY - rect.top;
   const antes = R.telaParaMundo(px, py);

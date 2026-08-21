@@ -69,8 +69,13 @@
   <!-- ---------------- MAPA ---------------- -->
   <section id="areaMapa">
     <canvas id="mapa"></canvas>
-    <div id="ajuda">Arraste os pontos para mover &bull; Roda do mouse: zoom &bull; Espaço + arrastar: deslocar</div>
+    <div id="ajuda">Arraste os pontos para mover &bull; Roda do mouse: zoom &bull; Espaço + arrastar: deslocar &bull; Botão direito: opções</div>
     <div id="tooltip"></div>
+    <div id="menuMapa" class="menu-contexto" role="menu" hidden>
+      <div class="titulo" id="menuMapaTitulo">Mapa</div>
+      <button type="button" role="menuitem" data-menu="abrir-documento">Abrir catálogo</button>
+      <button type="button" role="menuitem" data-menu="fechar">Fechar</button>
+    </div>
   </section>
 
   <!-- ---------------- PAINEL DIREITO: EDITOR ---------------- -->
