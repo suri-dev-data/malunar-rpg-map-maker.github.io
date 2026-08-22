@@ -230,4 +230,49 @@ const MALUNAR_WORLD = {
   ]
 };
 
+/* -----------------------------------------------------------
+   CATÁLOGO — documento único com a ficha de cada cidade.
+   Preencha o tópico com a âncora do título dentro do documento:
+   no Google Docs, título -> ⋮ -> "Copiar link para o título" e
+   cole aqui só o trecho "heading=h.xxxxx". Vazio = abre o topo.
+   ----------------------------------------------------------- */
+const MALUNAR_DOC_CATALOGO =
+  "https://docs.google.com/document/d/1J8IhKwtu5NxifvGd_4JI4Ta7NmL8ZSrtVwtfgUvJ7pc/edit?tab=t.0";
+
+const MALUNAR_TOPICOS_CIDADE = {
+  c_monteOuro:  "",  // Monte do Ouro
+  c_portus:     "",  // Portus
+  c_sunica:     "",  // Sunica
+  c_balthartis: "",  // Balthartis
+  c_lua:        "",  // Lua
+  c_karadiva:   "",  // Argentum-Coroa (Karadiva)
+  c_makaieth:   "",  // Antiga Makaieth
+  c_mauna:      "",  // Mauna
+  c_ikishai:    "",  // Ikishai
+  c_helios:     "",  // Helios
+  c_isushi:     "",  // Ilha Isushi
+  c_arlibonas:  "",  // Arlibonas
+  c_abudan:     "",  // Abudan
+  c_kabita:     "",  // Kabitá
+  c_gorgona:    "",  // Górgona
+  c_profundo:   "",  // Profundo
+  c_guarunta:   "",  // Guarunta
+  c_marami:     "",  // Marami
+  c_coralina:   "",  // Vila Coralina
+  c_planicieAv: "",  // Cidade Acampamento
+  c_krog:       "",  // Vila Krog
+  c_vagalume:   "",  // Vagalume
+  c_aruana:     "",  // Vila Aruana
+  c_amanteca:   "",  // Amanteca
+  c_abissal:    "",  // Abissal
+  c_oasis:      "",  // Oásis
+  c_makLab:     "",  // Entrada do Labirinto
+  c_valeOss:    "",  // Vale Ossificado
+};
+
+MALUNAR_WORLD.cidades.forEach(c => {
+  if (c.documento) return;
+  c.documento = { url: MALUNAR_DOC_CATALOGO, topico: MALUNAR_TOPICOS_CIDADE[c.id] || "" };
+});
+
 if (typeof module !== "undefined" && module.exports) module.exports = MALUNAR_WORLD;

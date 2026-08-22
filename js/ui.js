@@ -179,13 +179,33 @@ function garantirDocumento(item) {
   if (!item.documento) item.documento = { url: "", topico: "" };
   return item.documento;
 }
+/* Monta o fragmento (#...) que leva o navegador até o tópico.
+   - "heading=h.abc" ou ":~:text=..." já vêm prontos (é o que o Google Docs
+     entrega em "Copiar link para o título") e são usados como estão.
+   - "monte-do-ouro": âncora simples.
+   - "Monte do Ouro" (com espaços): âncora + diretiva de texto, para o
+     navegador rolar até o trecho mesmo quando a página não tem âncora. */
+function fragmentoDoTopico(topico) {
+  const bruto = String(topico || "").replace(/^#+/, "").trim();
+  if (!bruto) return "";
+  if (bruto.startsWith(":~:") || /^[\w.-]+=/.test(bruto)) return bruto;
+
+  const ancora = bruto.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!/\s/.test(bruto)) return ancora || bruto;
+
+  // Na diretiva de texto o "-" também precisa ser escapado.
+  const trecho = encodeURIComponent(bruto).replace(/-/g, "%2D");
+  return `${ancora}:~:text=${trecho}`;
+}
 function urlDoDocumento(item) {
   const documento = item && item.documento;
   if (!documento || !documento.url) return null;
   try {
     const url = new URL(documento.url, document.baseURI);
     if (!["http:", "https:", "file:"].includes(url.protocol)) return null;
-    if (documento.topico) url.hash = documento.topico.replace(/^#/, "");
+    const fragmento = fragmentoDoTopico(documento.topico);
+    if (fragmento) url.hash = fragmento;
     return url.href;
   } catch {
     return null;
@@ -254,7 +274,7 @@ function montarRegioes() {
           <div class="full"><span class="rot">Raças</span><input type="text" data-c="racas" value="${(r.racas || []).join(", ")}"></div>
           <div class="full"><span class="rot">Anotação</span><textarea data-c="nota">${r.nota || ""}</textarea></div>
           <div class="full"><span class="rot">Documento Word / página</span><input type="url" data-c="documentoUrl" placeholder="https://.../documento.docx" value="${(documento.url || "").replace(/"/g, "&quot;")}"></div>
-          <div class="full"><span class="rot">Tópico ou âncora</span><input type="text" data-c="documentoTopico" placeholder="monte-do-ouro" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
+          <div class="full"><span class="rot">Tópico ou âncora <small>(cole a âncora do título, ou o texto exato)</small></span><input type="text" data-c="documentoTopico" placeholder="heading=h.abc123 ou Monte do Ouro" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
         </div>
         <div class="rodapeItem">
           <button class="mini" data-acao="focar">Centralizar</button>
@@ -357,7 +377,7 @@ function montarCidades() {
           <div><span class="rot">Deslocamento Y</span><input type="number" data-c="dy" value="${c.dy || 0}"></div>
           <div class="full"><span class="rot">Anotação</span><textarea data-c="nota">${c.nota || ""}</textarea></div>
           <div class="full"><span class="rot">Documento Word / página</span><input type="url" data-c="documentoUrl" placeholder="https://.../documento.docx" value="${(documento.url || "").replace(/"/g, "&quot;")}"></div>
-          <div class="full"><span class="rot">Tópico ou âncora</span><input type="text" data-c="documentoTopico" placeholder="monte-do-ouro-cidade" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
+          <div class="full"><span class="rot">Tópico ou âncora <small>(cole a âncora do título, ou o texto exato)</small></span><input type="text" data-c="documentoTopico" placeholder="heading=h.abc123 ou Monte do Ouro" value="${(documento.topico || "").replace(/"/g, "&quot;")}"></div>
         </div>
         <div class="rodapeItem">
           <button class="mini" data-acao="focar">Centralizar</button>
