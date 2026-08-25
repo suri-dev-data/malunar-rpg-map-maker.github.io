@@ -54,7 +54,9 @@ const CAMADAS_PADRAO = () => ({
   relevo:   { nome: "Relevo e fronteiras",  visivel: true,  opacidade: 1.00, fator: 1.00 },
   rotulos:  { nome: "Rótulos das regiões",  visivel: true,  opacidade: 1.00, fator: 1.00 },
   diaNoite: { nome: "Ciclo dia e noite",    visivel: true,  opacidade: 0.60, fator: 1.00 },
-  nuvens:   { nome: "Sombra de nuvens",     visivel: true,  opacidade: 0.45, fator: 1.00 }
+  nuvens:   { nome: "Sombra de nuvens",     visivel: true,  opacidade: 0.45, fator: 1.00 },
+  passaros: { nome: "Sombra de aves",       visivel: true,  opacidade: 0.55, fator: 1.00 },
+  dragao:   { nome: "Sombra de dragão",     visivel: true,  opacidade: 0.60, fator: 1.00 }
 });
 
 /* ---------- ciclo dia/noite: paradas de cor ao longo de uma faixa espacial ----------
@@ -89,6 +91,20 @@ function hexToRgb(h) {
 }
 function mix(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
 function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+// gira um deslocamento (dx,dy) por um ângulo — usado para orientar silhuetas (aves,
+// dragão) no sentido do voo, a partir de um desenho local desenhado "apontando para +x"
+function girar(dx, dy, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  return { x: dx * c - dy * s, y: dx * s + dy * c };
+}
+// hash2() sozinho, para sementes de mundo grandes, perde precisão de ponto flutuante
+// no produto seed*constante e acaba sempre devolvendo valores abaixo de 0.5 — inofensivo
+// para o ruído do terreno (que soma muitas amostras), mas fatal para uma escolha binária/
+// categórica de uma amostra só (ex.: "de qual lado entra a ave", "o dragão aparece nesse
+// ciclo?"). Somar duas amostras com chaves bem afastadas restaura a cobertura de [0,1).
+function hash2Amplo(x, y, seed) {
+  return (hash2(x, y, seed) + hash2(x, y + 104729, seed)) % 1;
+}
 function ajusta(c, sat, bri) {
   const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   return c.map(v => Math.max(0, Math.min(255, Math.round((l + (v - l) * sat) * bri))));
@@ -344,6 +360,8 @@ class MapRenderer {
 
     this._cicloDiaNoite(ctx, W, H);
     this._sombraNuvens(ctx, W, H);
+    this._sombraPassaros(ctx, W, H);
+    this._sombraDragao(ctx, W, H);
 
     this._vinheta(ctx, W, H);
     ctx.restore();
@@ -708,6 +726,64 @@ class MapRenderer {
     ctx.restore();
   }
 
+  /* ---------- núcleo de rasterização compartilhado: mesmo método usado pelas nuvens ----------
+     Recebe uma lista de círculos ("caroços") já em coordenadas absolutas do mundo e
+     rasteriza a silhueta em blocos, em dois níveis (núcleo escuro + borda), via
+     varredura por linha (run-length) — em vez de um traço vetorial suave. Usado por
+     nuvens, aves e dragão, restrito à caixa que efetivamente cobre os círculos (evita
+     varrer o mapa inteiro para silhuetas pequenas). `res` é o tamanho do "pixel": as
+     nuvens usam a mesma malha do terreno, mas aves e dragão são pequenos demais para
+     essa granulação e passam um `res` próprio, bem mais fino, para o bloco continuar
+     nítido em vez de virar pontos esparsos. */
+  _rasterizarCarocos(ctx, carocos, corNucleo, corBorda, W, H, res) {
+    res = res || (this.grid && this.grid.res);
+    if (!res || !carocos.length) return;
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const c of carocos) {
+      minX = Math.min(minX, c.x - c.r); maxX = Math.max(maxX, c.x + c.r);
+      minY = Math.min(minY, c.y - c.r); maxY = Math.max(maxY, c.y + c.r);
+    }
+    minX = Math.max(0, minX); minY = Math.max(0, minY);
+    maxX = Math.min(W, maxX); maxY = Math.min(H, maxY);
+    if (maxX <= minX || maxY <= minY) return;
+
+    const colIni = Math.floor(minX / res), colFim = Math.ceil(maxX / res);
+    const rowIni = Math.floor(minY / res), rowFim = Math.ceil(maxY / res);
+
+    const nivelDe = (px, py) => {
+      let m = 0;
+      for (const c of carocos) {
+        const t = 1 - Math.hypot(px - c.x, py - c.y) / c.r;
+        if (t > m) m = t;
+      }
+      return m;
+    };
+    const estadoDe = (px, py) => {
+      const n = nivelDe(px, py);
+      return n > 0.55 ? 2 : n > 0.20 ? 1 : 0;
+    };
+
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    for (let gy = rowIni; gy < rowFim; gy++) {
+      const cy = gy * res + res / 2;
+      let inicio = -1, estadoAtual = -1;
+      for (let gx = colIni; gx <= colFim; gx++) {
+        const e = gx < colFim ? estadoDe(gx * res + res / 2, cy) : -1;
+        if (e !== estadoAtual) {
+          if (inicio >= 0 && estadoAtual > 0) {
+            ctx.fillStyle = estadoAtual === 2 ? corNucleo : corBorda;
+            ctx.fillRect(inicio * res, gy * res, (gx - inicio) * res, res);
+          }
+          inicio = gx;
+          estadoAtual = e;
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   /* ---------- sombras de nuvens: manchas pixeladas na mesma malha do terreno ----------
      Em vez de gradientes suaves, a sombra é rasterizada nas mesmas células da grade
      usada para pintar o bioma — mesma "granulação" do território, com contorno
@@ -753,55 +829,155 @@ class MapRenderer {
     const margem = Math.max(W, H) * 0.3;
     const perW = W + margem * 2, perH = H + margem * 2;
 
-    const grupos = this._nuvens.map(g => {
+    const carocos = [];
+    for (const g of this._nuvens) {
       const dx = Math.cos(g.ang) * g.vel * dt;
       const dy = Math.sin(g.ang) * g.vel * dt;
-      return {
-        cx: (((g.x + dx + margem) % perW) + perW) % perW - margem,
-        cy: (((g.y + dy + margem) % perH) + perH) % perH - margem,
-        extensao: g.extensao,
-        carocos: g.carocos
-      };
-    });
+      const cx = (((g.x + dx + margem) % perW) + perW) % perW - margem;
+      const cy = (((g.y + dy + margem) % perH) + perH) % perH - margem;
+      for (const c of g.carocos) carocos.push({ x: cx + c.dx, y: cy + c.dy, r: c.r });
+    }
 
-    const res = this.grid.res;             // mesma granulação usada no terreno
-    const cols = Math.ceil(W / res), rows = Math.ceil(H / res);
-    const nivelDe = (px, py) => {
-      let m = 0;
-      for (const g of grupos) {
-        if (Math.abs(px - g.cx) > g.extensao || Math.abs(py - g.cy) > g.extensao) continue;
-        for (const c of g.carocos) {
-          const t = 1 - Math.hypot(px - (g.cx + c.dx), py - (g.cy + c.dy)) / c.r;
-          if (t > m) m = t;
-        }
-      }
-      return m;
-    };
-    const estadoDe = (cx, cy) => {
-      const n = nivelDe(cx, cy);
-      return n > 0.55 ? 2 : n > 0.20 ? 1 : 0;
-    };
-
-    ctx.save();
-    ctx.globalCompositeOperation = "multiply";
     const corNucleo = `rgba(26,28,38,${0.68 * cam.opacidade})`;
     const corBorda = `rgba(48,51,64,${0.36 * cam.opacidade})`;
-    for (let gy = 0; gy < rows; gy++) {
-      const cy = gy * res + res / 2;
-      let inicio = -1, estadoAtual = -1;
-      for (let gx = 0; gx <= cols; gx++) {
-        const e = gx < cols ? estadoDe(gx * res + res / 2, cy) : -1;
-        if (e !== estadoAtual) {
-          if (inicio >= 0 && estadoAtual > 0) {
-            ctx.fillStyle = estadoAtual === 2 ? corNucleo : corBorda;
-            ctx.fillRect(inicio * res, gy * res, (gx - inicio) * res, res);
-          }
-          inicio = gx;
-          estadoAtual = e;
-        }
+    this._rasterizarCarocos(ctx, carocos, corNucleo, corBorda, W, H);
+  }
+
+  /* ---------- sombra de aves: uma revoada de 5 cruzando o mapa a cada 15s ----------
+     Cada ciclo de 15s sorteia (via hash2, determinístico por semente) um trajeto reto
+     diferente; o grupo só é desenhado durante a curta janela de voo dentro do ciclo —
+     o resto do tempo nada é pintado. O bando entra por um lado do mapa sorteado entre
+     os quatro (esquerda/direita/cima/baixo) e sai por outro, para cruzar em direções
+     variadas — horizontal, vertical ou diagonal — em vez de sempre atravessar de um
+     lado a outro na horizontal. A duração do voo também é sorteada dentro de uma faixa
+     sempre lenta, mas inconstante de um ciclo para o outro. As aves voam em formação de
+     V (como um bando real), cada uma minúscula e também em forma de V com a ponta
+     apontando no sentido do voo, rasterizadas com o mesmo método de círculos
+     sobrepostos das nuvens. */
+  _sombraPassaros(ctx, W, H) {
+    const cam = this.camadas.passaros;
+    if (!cam || !cam.visivel || cam.opacidade <= 0 || !this.grid) return;
+
+    const PERIODO = 15000;              // uma revoada a cada 15s
+    const VOO_MIN = 9000, VOO_MAX = 13000; // sempre lento, mas com duração inconstante entre ciclos
+    const seed = (this.world.meta.seed | 0) + 4051;
+    const dt = this._agora() - this.tempoInicial;
+    const ciclo = Math.floor(dt / PERIODO);
+    const fase = dt % PERIODO;
+    const VOO = VOO_MIN + hash2Amplo(ciclo, 11, seed) * (VOO_MAX - VOO_MIN);
+    if (fase > VOO) return; // fora da janela de voo deste ciclo
+
+    const t = fase / VOO;
+    const margem = Math.max(W, H) * 0.08;
+
+    // ponto sobre um dos 4 lados do mapa (0=esquerda,1=direita,2=topo,3=base),
+    // "frac" é a posição ao longo desse lado
+    const pontoNoLado = (lado, frac) => {
+      switch (lado) {
+        case 0: return { x: -margem, y: margem + frac * (H - margem * 2) };
+        case 1: return { x: W + margem, y: margem + frac * (H - margem * 2) };
+        case 2: return { x: margem + frac * (W - margem * 2), y: -margem };
+        default: return { x: margem + frac * (W - margem * 2), y: H + margem };
       }
+    };
+    const ladoIni = Math.floor(hash2Amplo(ciclo, 1, seed) * 4) % 4;
+    let ladoFim = Math.floor(hash2Amplo(ciclo, 12, seed) * 3) % 3;
+    if (ladoFim >= ladoIni) ladoFim++; // garante que a saída seja por um lado diferente da entrada
+
+    const p0 = pontoNoLado(ladoIni, hash2Amplo(ciclo, 2, seed));
+    const p1 = pontoNoLado(ladoFim, hash2Amplo(ciclo, 3, seed));
+    const cx = p0.x + (p1.x - p0.x) * t;
+    const cy = p0.y + (p1.y - p0.y) * t;
+    const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x); // sentido do voo -> orienta a formação e cada ave
+
+    const r = (0.006 + hash2Amplo(ciclo, 4, seed) * 0.003) * Math.max(W, H); // ave bem pequena
+    const resAve = Math.max(1.5, r / 3); // malha própria, bem mais fina que a do terreno
+    const espaco = r * 2.6; // espaçamento entre aves na formação
+    const bate = 0.6 + Math.sin(dt * 0.018) * 0.4; // batida de asa contínua e sutil
+
+    // formação em V (bando real), líder na ponta, seguida por dois pares atrás
+    const FORMACAO = [
+      { d: 0, l: 0 },
+      { d: -1, l: 1 }, { d: -1, l: -1 },
+      { d: -2, l: 2 }, { d: -2, l: -2 }
+    ];
+
+    const carocos = [];
+    for (const f of FORMACAO) {
+      const base = girar(f.d * espaco, f.l * espaco, ang);
+      const px0 = cx + base.x, py0 = cy + base.y;
+      // cada ave: um pequeno "V" de 3 caroços com a ponta voltada para o sentido do voo
+      const tip = girar(r * 1.0, 0, ang);
+      const asaE = girar(-r * 0.6, -r * 0.85 * bate, ang);
+      const asaD = girar(-r * 0.6, r * 0.85 * bate, ang);
+      carocos.push({ x: px0 + tip.x, y: py0 + tip.y, r: r * 0.55 });
+      carocos.push({ x: px0 + asaE.x, y: py0 + asaE.y, r: r * 0.6 });
+      carocos.push({ x: px0 + asaD.x, y: py0 + asaD.y, r: r * 0.6 });
     }
-    ctx.restore();
+
+    const corNucleo = `rgba(20,20,26,${0.7 * cam.opacidade})`;
+    const corBorda = `rgba(40,40,48,${0.4 * cam.opacidade})`;
+    this._rasterizarCarocos(ctx, carocos, corNucleo, corBorda, W, H, resAve);
+  }
+
+  /* ---------- sombra de dragão: passagem rara de um dragão pequeno ----------
+     Mesma lógica de janela de voo das aves, mas com ciclo bem mais longo e um
+     sorteio extra (CHANCE) que decide se o dragão realmente aparece naquele ciclo —
+     nem toda janela tem passagem, reforçando a raridade do evento. A silhueta é um
+     corpo segmentado + cauda afunilando + asas em duas partes, todos "caroços"
+     rasterizados com o mesmo método das nuvens, para uma arte pixelada bem definida. */
+  _sombraDragao(ctx, W, H) {
+    const cam = this.camadas.dragao;
+    if (!cam || !cam.visivel || cam.opacidade <= 0 || !this.grid) return;
+
+    const PERIODO = 90000;  // uma janela candidata a cada 90s
+    const VOO = 7000;       // duração da passagem, em ms
+    const CHANCE = 0.5;     // nem toda janela tem dragão -> aparições ocasionais
+    const seed = (this.world.meta.seed | 0) + 8837;
+    const dt = this._agora() - this.tempoInicial;
+    const ciclo = Math.floor(dt / PERIODO);
+    const fase = dt % PERIODO;
+    if (fase > VOO) return;
+    if (hash2Amplo(ciclo, 9, seed) > CHANCE) return; // esta janela não teve dragão
+
+    const t = fase / VOO;
+    const margem = Math.max(W, H) * 0.10;
+    const lado = hash2Amplo(ciclo, 7, seed) < 0.5 ? -1 : 1;
+    const y0 = margem + hash2Amplo(ciclo, 5, seed) * (H - margem * 2);
+    const y1 = margem + hash2Amplo(ciclo, 6, seed) * (H - margem * 2);
+    const xIni = lado < 0 ? -margem : W + margem;
+    const xFim = lado < 0 ? W + margem : -margem;
+    const cx = xIni + (xFim - xIni) * t;
+    const cy = y0 + (y1 - y0) * t;
+    const ang = Math.atan2(y1 - y0, xFim - xIni); // sentido do voo -> cabeça sempre na frente
+
+    const r = (0.020 + hash2Amplo(ciclo, 8, seed) * 0.010) * Math.max(W, H);
+    const resDragao = Math.max(2, r / 9); // malha própria, para a silhueta ficar bem definida
+    const bate = 0.55 + Math.sin(dt * 0.006) * 0.45; // batida de asa lenta
+
+    // desenho local "apontando para +x": cabeça na frente, corpo, cauda afunilando
+    // atrás, e um par de asas em duas partes (interna + ponta) para mais detalhe
+    const LOCAIS = [
+      { x: 1.30, y: 0, r: 0.42 },              // cabeça
+      { x: 0.70, y: 0, r: 0.52 },               // pescoço
+      { x: 0.00, y: 0, r: 0.62 },               // torso
+      { x: -0.75, y: 0, r: 0.55 },              // torso traseiro
+      { x: -1.40, y: 0, r: 0.35 },              // início da cauda
+      { x: -2.00, y: 0, r: 0.20 },              // ponta da cauda
+      { x: -0.10, y: -0.95 * bate, r: 0.48 },   // asa esquerda (interna)
+      { x: -0.60, y: -1.35 * bate, r: 0.32 },   // asa esquerda (ponta)
+      { x: -0.10, y: 0.95 * bate, r: 0.48 },    // asa direita (interna)
+      { x: -0.60, y: 1.35 * bate, r: 0.32 }     // asa direita (ponta)
+    ];
+
+    const carocos = LOCAIS.map(p => {
+      const g = girar(p.x * r, p.y * r, ang);
+      return { x: cx + g.x, y: cy + g.y, r: p.r * r };
+    });
+
+    const corNucleo = `rgba(14,14,18,${0.72 * cam.opacidade})`;
+    const corBorda = `rgba(34,34,40,${0.4 * cam.opacidade})`;
+    this._rasterizarCarocos(ctx, carocos, corNucleo, corBorda, W, H, resDragao);
   }
 
   _vinheta(ctx, W, H) {

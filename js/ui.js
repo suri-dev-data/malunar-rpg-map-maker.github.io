@@ -50,6 +50,8 @@ const CAMADA_TEM_FATOR = {
   rotulos: null,
   diaNoite: null,
   nuvens: null,
+  passaros: null,
+  dragao: null,
   personagens: "Tamanho dos marcadores"
 };
 const CAMADA_RECONSTROI = { bioma: 1, politica: 1, religiao: 1 };
