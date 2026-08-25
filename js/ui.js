@@ -49,7 +49,8 @@ const CAMADA_TEM_FATOR = {
   relevo: null,
   rotulos: null,
   diaNoite: null,
-  nuvens: null
+  nuvens: null,
+  personagens: "Tamanho dos marcadores"
 };
 const CAMADA_RECONSTROI = { bioma: 1, politica: 1, religiao: 1 };
 
@@ -330,9 +331,10 @@ function montarRegioes() {
     };
     el.querySelector('[data-acao="remover"]').onclick = () => {
       if (world.regioes.length <= 2) return alert("O mapa precisa de pelo menos 2 regiões.");
-      if (!confirm(`Remover a região "${r.nome}"?\nCidades e relações ligadas a ela também serão removidas.`)) return;
+      if (!confirm(`Remover a região "${r.nome}"?\nCidades, personagens e relações ligadas a ela também serão removidos.`)) return;
       world.regioes = world.regioes.filter(x => x.id !== r.id);
       world.cidades = world.cidades.filter(c => c.regiao !== r.id);
+      world.personagens = world.personagens.filter(p => p.regiao !== r.id);
       world.aliancas = world.aliancas.filter(a => a.de !== r.id && a.para !== r.id);
       R.selecionado = null;
       montarTudo(); reconstruir();
@@ -412,6 +414,83 @@ function montarCidades() {
       if (!confirm(`Remover a cidade "${c.nome}"?`)) return;
       world.cidades = world.cidades.filter(x => x.id !== c.id);
       montarCidades(); pintar();
+    };
+    box.appendChild(el);
+  }
+}
+
+/* =============================================================
+   ABA PERSONAGENS
+   ============================================================= */
+const PALETA_PERSONAGEM = ["#e0483c", "#4a7ea0", "#3fa06a", "#c9a227", "#8a5cd6", "#d06a2a", "#c0508a", "#3f9e8c"];
+
+function montarPersonagens() {
+  const box = $("#listaPersonagens");
+  const filtro = ($("#buscaPersonagem").value || "").toLowerCase();
+  const abertos = new Set(Array.from(box.querySelectorAll(".item.aberto")).map(e => e.dataset.id));
+  box.innerHTML = "";
+  const lista = world.personagens.filter(p => p.nome.toLowerCase().includes(filtro));
+  if (!lista.length) { box.innerHTML = `<div class="vazio">Nenhum personagem encontrado.</div>`; return; }
+
+  for (const p of lista) {
+    const reg = world.regioes.find(r => r.id === p.regiao);
+    const el = document.createElement("div");
+    el.className = "item" + (abertos.has(p.id) ? " aberto" : "") +
+      (R.selecionado && R.selecionado.tipo === "personagem" && R.selecionado.id === p.id ? " sel" : "");
+    el.dataset.id = p.id;
+    el.innerHTML = `
+      <div class="cabecalho">
+        <span class="bolinha" style="background:${p.cor || "#e0483c"}"></span>
+        <span class="nome">${p.nome}</span>
+        <span class="tag">${reg ? reg.nome : "—"}</span>
+      </div>
+      <div class="corpo">
+        <div class="grade2">
+          <div class="full"><span class="rot">Nome</span><input type="text" data-c="nome" value="${p.nome.replace(/"/g, "&quot;")}"></div>
+          <div><span class="rot">Cor do pino</span><input type="color" data-c="cor" value="${p.cor || "#e0483c"}"></div>
+          <div><span class="rot">Território</span><select data-c="regiao">${opcoesRegioes(p.regiao)}</select></div>
+          <div><span class="rot">Deslocamento X</span><input type="number" data-c="dx" value="${p.dx || 0}"></div>
+          <div><span class="rot">Deslocamento Y</span><input type="number" data-c="dy" value="${p.dy || 0}"></div>
+          <div class="full"><span class="rot">Anotação</span><textarea data-c="nota">${p.nota || ""}</textarea></div>
+        </div>
+        <div class="rodapeItem">
+          <button class="mini" data-acao="focar">Centralizar</button>
+          <button class="mini perigo" data-acao="remover">Remover</button>
+        </div>
+      </div>`;
+
+    el.querySelector(".cabecalho").onclick = () => {
+      abrirItem(el);
+      R.selecionado = { tipo: "personagem", id: p.id };
+      $$("#listaPersonagens .item").forEach(x => x.classList.toggle("sel", x.dataset.id === p.id));
+      pintar();
+    };
+    el.querySelectorAll("[data-c]").forEach(inp => {
+      inp.addEventListener("change", e => {
+        let v = e.target.value;
+        if (["dx", "dy"].includes(inp.dataset.c)) v = parseFloat(v) || 0;
+        p[inp.dataset.c] = v;
+        if (inp.dataset.c === "nome") el.querySelector(".nome").textContent = v;
+        if (inp.dataset.c === "cor") el.querySelector(".bolinha").style.background = v;
+        if (inp.dataset.c === "regiao") {
+          el.querySelector(".tag").textContent = (world.regioes.find(r => r.id === v) || {}).nome || "—";
+          // O deslocamento antigo era relativo ao território anterior: sem
+          // zerá-lo o pino não cai dentro do novo território, só "some".
+          p.dx = 0; p.dy = 0;
+          const ix = el.querySelector('[data-c="dx"]'), iy = el.querySelector('[data-c="dy"]');
+          if (ix) ix.value = 0;
+          if (iy) iy.value = 0;
+          const pos = R.posPersonagem(p);
+          centralizarEm(pos.x, pos.y);
+        }
+        pintar();
+      });
+    });
+    el.querySelector('[data-acao="focar"]').onclick = () => { const pos = R.posPersonagem(p); centralizarEm(pos.x, pos.y); };
+    el.querySelector('[data-acao="remover"]').onclick = () => {
+      if (!confirm(`Remover o personagem "${p.nome}"?`)) return;
+      world.personagens = world.personagens.filter(x => x.id !== p.id);
+      montarPersonagens(); pintar();
     };
     box.appendChild(el);
   }
@@ -604,6 +683,12 @@ function ligarAdicoes() {
     world.cidades.push({ id: novoId("cid"), nome: "Nova Cidade", regiao: world.regioes[0].id, tipo: "cidade", dx: 0, dy: 0 });
     montarCidades(); pintar();
   };
+  $("#addPersonagem").onclick = () => {
+    if (!world.regioes.length) return;
+    const cor = PALETA_PERSONAGEM[world.personagens.length % PALETA_PERSONAGEM.length];
+    world.personagens.push({ id: novoId("per"), nome: "Novo Personagem", regiao: world.regioes[0].id, cor, dx: 0, dy: 0, nota: "" });
+    montarPersonagens(); pintar();
+  };
   $("#addFenda").onclick = () => {
     const centro = R.telaParaMundo(R.larguraTela / 2, R.alturaTela / 2);
     world.fendas.push({ id: novoId("fen"), nome: "Nova Fenda", x: Math.round(centro.x), y: Math.round(centro.y), tamanho: 0.5, nota: "" });
@@ -632,6 +717,7 @@ function ligarAdicoes() {
 
   $("#buscaRegiao").oninput = montarRegioes;
   $("#buscaCidade").oninput = montarCidades;
+  $("#buscaPersonagem").oninput = montarPersonagens;
   $("#buscaFenda").oninput = montarFendas;
 }
 
@@ -653,6 +739,7 @@ function itemDoAlvo(alvo) {
   if (!alvo) return null;
   if (alvo.tipo === "regiao") return world.regioes.find(r => r.id === alvo.id) || null;
   if (alvo.tipo === "cidade") return world.cidades.find(c => c.id === alvo.id) || null;
+  if (alvo.tipo === "personagem") return world.personagens.find(p => p.id === alvo.id) || null;
   if (alvo.tipo === "fenda")  return world.fendas.find(f => f.id === alvo.id) || null;
   return null;
 }
@@ -833,6 +920,11 @@ canvas.addEventListener("pointermove", e => {
       const r = world.regioes.find(x => x.id === c.regiao);
       c.dx = Math.round(m.x - r.x); c.dy = Math.round(m.y - r.y);
       pintar();
+    } else if (arrastando.tipo === "personagem") {
+      const p = world.personagens.find(x => x.id === arrastando.id);
+      const r = world.regioes.find(x => x.id === p.regiao);
+      p.dx = Math.round(m.x - r.x); p.dy = Math.round(m.y - r.y);
+      pintar();
     }
     ultimo = { x: px, y: py };
     return;
@@ -903,6 +995,7 @@ window.addEventListener("keydown", e => {
   if (e.key === "Delete" && R.selecionado && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
     const s = R.selecionado;
     if (s.tipo === "cidade") world.cidades = world.cidades.filter(c => c.id !== s.id);
+    if (s.tipo === "personagem") world.personagens = world.personagens.filter(p => p.id !== s.id);
     if (s.tipo === "fenda") world.fendas = world.fendas.filter(f => f.id !== s.id);
     R.selecionado = null;
     montarTudo(); reconstruir();
@@ -927,6 +1020,10 @@ function mostrarTooltip(px, py) {
   } else if (alvo.tipo === "cidade") {
     const c = world.cidades.find(x => x.id === alvo.id);
     html = `<b>${c.nome}</b><div class="meta">${TIPOS_CIDADE[c.tipo] || c.tipo}</div>${c.nota ? `<div style="margin-top:4px">${c.nota}</div>` : ""}`;
+  } else if (alvo.tipo === "personagem") {
+    const p = world.personagens.find(x => x.id === alvo.id);
+    const reg = world.regioes.find(x => x.id === p.regiao);
+    html = `<b>${p.nome}</b><div class="meta">Personagem${reg ? " · " + reg.nome : ""}</div>${p.nota ? `<div style="margin-top:4px">${p.nota}</div>` : ""}`;
   } else {
     const f = world.fendas.find(x => x.id === alvo.id);
     html = `<b>${f.nome}</b><div class="meta">Fenda do Véu · intensidade ${Math.round(f.tamanho * 100)}%</div>${f.nota ? `<div style="margin-top:4px">${f.nota}</div>` : ""}`;
@@ -942,7 +1039,7 @@ canvas.addEventListener("pointerleave", () => tip.style.display = "none");
 function sincronizarSelecao() {
   const s = R.selecionado;
   if (!s) return;
-  const aba = { regiao: "regioes", cidade: "cidades", fenda: "fendas" }[s.tipo];
+  const aba = { regiao: "regioes", cidade: "cidades", personagem: "personagens", fenda: "fendas" }[s.tipo];
   const btn = $$(".aba").find(b => b.dataset.aba === aba);
   if (btn) btn.click();
   const el = $(`#aba-${aba} .item[data-id="${s.id}"]`);
@@ -971,6 +1068,11 @@ function atualizarCamposDoItem(alvo) {
     const ix = el.querySelector('[data-c="dx"]'), iy = el.querySelector('[data-c="dy"]');
     if (ix) ix.value = c.dx;
     if (iy) iy.value = c.dy;
+  } else if (alvo.tipo === "personagem") {
+    const p = world.personagens.find(x => x.id === alvo.id);
+    const ix = el.querySelector('[data-c="dx"]'), iy = el.querySelector('[data-c="dy"]');
+    if (ix) ix.value = p.dx;
+    if (iy) iy.value = p.dy;
   }
 }
 
@@ -1028,6 +1130,7 @@ $("#arquivoJson").onchange = e => {
       const d = JSON.parse(fr.result);
       const w = d.world || d;
       if (!w.regioes || !w.biomas) throw new Error("Formato não reconhecido.");
+      if (!w.personagens) w.personagens = [];   // compatibilidade com JSONs salvos antes deste recurso
       world = w;
       R.world = world;
       if (d.camadas) Object.assign(R.camadas, d.camadas);
@@ -1105,6 +1208,7 @@ function ajustarAjuda() {
 function montarTudo() {
   montarRegioes();
   montarCidades();
+  montarPersonagens();
   montarFendas();
   montarPoderes();
   montarAliancas();

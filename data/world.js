@@ -180,6 +180,13 @@ const MALUNAR_WORLD = {
   ],
 
   /* -----------------------------------------------------------
+     PERSONAGENS — pinos coloridos com o nome sobrevoando, presos
+     a um território (região) com um deslocamento (dx, dy) próprio,
+     igual às cidades. Começa vazio: é preenchido pela mesa de jogo.
+     ----------------------------------------------------------- */
+  personagens: [],
+
+  /* -----------------------------------------------------------
      FENDAS DO VÉU — bolinhas com gradiente roxo→azul.
      tamanho: 0..1 (raio relativo). Quanto maior, maior a fenda.
      ----------------------------------------------------------- */

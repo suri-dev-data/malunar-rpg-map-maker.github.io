@@ -49,6 +49,7 @@ const CAMADAS_PADRAO = () => ({
   religiao: { nome: "Influência religiosa", visivel: false, opacidade: 0.38, fator: 1.00 },
   fendas:   { nome: "Fendas do Véu",        visivel: true,  opacidade: 0.95, fator: 1.00 },
   cidades:  { nome: "Cidades",              visivel: true,  opacidade: 1.00, fator: 1.00 },
+  personagens: { nome: "Personagens",       visivel: true,  opacidade: 1.00, fator: 1.00 },
   aliancas: { nome: "Alianças",             visivel: true,  opacidade: 0.85, fator: 1.00 },
   relevo:   { nome: "Relevo e fronteiras",  visivel: true,  opacidade: 1.00, fator: 1.00 },
   rotulos:  { nome: "Rótulos das regiões",  visivel: true,  opacidade: 1.00, fator: 1.00 },
@@ -338,6 +339,7 @@ class MapRenderer {
     if (L.fendas.visivel) this._fendas(ctx);
     if (L.cidades.visivel) this._cidades(ctx);
     if (L.rotulos.visivel) this._rotulos(ctx);
+    if (L.personagens.visivel) this._personagens(ctx);
     if (this.mostrarPontos) this._pontosRegiao(ctx);
 
     this._cicloDiaNoite(ctx, W, H);
@@ -546,6 +548,64 @@ class MapRenderer {
       ctx.strokeText(c.nome, p.x, p.y + s * 1.15);
       ctx.fillStyle = t.rotulo;
       ctx.fillText(c.nome, p.x, p.y + s * 1.15);
+    }
+    ctx.restore();
+  }
+
+  posPersonagem(p) {
+    const r = this.world.regioes.find(r => r.id === p.regiao);
+    if (!r) return { x: 0, y: 0 };
+    return { x: r.x + (p.dx || 0), y: r.y + (p.dy || 0) };
+  }
+
+  /* ---------- personagens: pino colorido com o nome sobrevoando ---------- */
+  _personagens(ctx) {
+    const f = this.camadas.personagens.fator;
+    const t = this.t, k = this.view.k;
+    const esc = f / Math.sqrt(Math.max(0.35, k));
+    ctx.save();
+    ctx.globalAlpha = this.camadas.personagens.opacidade;
+    for (const p of this.world.personagens) {
+      const pos = this.posPersonagem(p);
+      const sel = this.selecionado && this.selecionado.tipo === "personagem" && this.selecionado.id === p.id;
+      const s = 10 * esc;
+      const cabeca = { x: pos.x, y: pos.y - s * 2.2 };   // centro da "cabeça" do pino
+
+      // corpo do pino: cabeça redonda + cauda triangular apontando para o local exato
+      ctx.beginPath();
+      ctx.arc(cabeca.x, cabeca.y, s, 0, Math.PI * 2);
+      ctx.moveTo(cabeca.x - s * 0.52, cabeca.y + s * 0.85);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.lineTo(cabeca.x + s * 0.52, cabeca.y + s * 0.85);
+      ctx.closePath();
+      ctx.fillStyle = p.cor || "#e0483c";
+      ctx.fill();
+      ctx.lineWidth = Math.max(0.8, 1.3 * esc * 0.5);
+      ctx.strokeStyle = t.tinta;
+      ctx.stroke();
+
+      // furo claro no meio da cabeça (acabamento clássico de pino de mapa)
+      ctx.beginPath();
+      ctx.arc(cabeca.x, cabeca.y, s * 0.36, 0, Math.PI * 2);
+      ctx.fillStyle = t.papel;
+      ctx.fill();
+
+      if (sel) {
+        ctx.strokeStyle = "#e0483c";
+        ctx.lineWidth = 2 / k;
+        ctx.beginPath(); ctx.arc(cabeca.x, cabeca.y, s * 1.5, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // nome sobrevoando o pino
+      const fs = Math.max(8, 11 * esc);
+      ctx.font = `600 ${fs}px "Iowan Old Style", Georgia, serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.lineWidth = Math.max(1.5, 3 * esc * 0.5);
+      ctx.strokeStyle = t.rotuloHalo;
+      ctx.strokeText(p.nome, cabeca.x, cabeca.y - s * 1.2);
+      ctx.fillStyle = t.rotulo;
+      ctx.fillText(p.nome, cabeca.x, cabeca.y - s * 1.2);
     }
     ctx.restore();
   }
@@ -761,6 +821,10 @@ class MapRenderer {
     for (const c of this.world.cidades) {
       const p = this.posCidade(c);
       if (Math.hypot(p.x - x, p.y - y) < tolC) return { tipo: "cidade", id: c.id };
+    }
+    for (const pz of this.world.personagens) {
+      const p = this.posPersonagem(pz);
+      if (Math.hypot(p.x - x, p.y - y) < tolC) return { tipo: "personagem", id: pz.id };
     }
     for (const f of this.world.fendas) {
       const R = (14 + f.tamanho * 74) * this.camadas.fendas.fator * this.escalaMapa;
