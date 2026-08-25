@@ -47,7 +47,9 @@ const CAMADA_TEM_FATOR = {
   cidades: "Tamanho dos marcadores",
   aliancas: "Espessura das linhas",
   relevo: null,
-  rotulos: null
+  rotulos: null,
+  diaNoite: null,
+  nuvens: null
 };
 const CAMADA_RECONSTROI = { bioma: 1, politica: 1, religiao: 1 };
 
@@ -1128,4 +1130,9 @@ ajustarAjuda();
 R.ajustarTamanho();
 R.reconstruir();
 R.enquadrar();
+
+// Redesenho periódico só para os efeitos atmosféricos (ciclo dia/noite e
+// sombra de nuvens) continuarem transicionando mesmo sem interação do
+// usuário. 5 quadros/s bastam: as transições são lentas.
+setInterval(pintar, 200);
 R.desenhar();

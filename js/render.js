@@ -51,8 +51,33 @@ const CAMADAS_PADRAO = () => ({
   cidades:  { nome: "Cidades",              visivel: true,  opacidade: 1.00, fator: 1.00 },
   aliancas: { nome: "Alianças",             visivel: true,  opacidade: 0.85, fator: 1.00 },
   relevo:   { nome: "Relevo e fronteiras",  visivel: true,  opacidade: 1.00, fator: 1.00 },
-  rotulos:  { nome: "Rótulos das regiões",  visivel: true,  opacidade: 1.00, fator: 1.00 }
+  rotulos:  { nome: "Rótulos das regiões",  visivel: true,  opacidade: 1.00, fator: 1.00 },
+  diaNoite: { nome: "Ciclo dia e noite",    visivel: true,  opacidade: 0.60, fator: 1.00 },
+  nuvens:   { nome: "Sombra de nuvens",     visivel: true,  opacidade: 0.45, fator: 1.00 }
 });
+
+/* ---------- ciclo dia/noite: paradas de cor ao longo de uma faixa espacial ----------
+   As faixas de transição (madrugada/entardecer) são estreitas de propósito: o efeito
+   é uma LINHA de varredura bem delineada, não um gradiente suave cobrindo o mapa todo. */
+const PARADAS_CEU = [
+  { p: 0.00, cor: [20, 25, 54],   int: 0.55 },  // noite
+  { p: 0.02, cor: [235, 128, 68], int: 0.42 },  // linha do crepúsculo
+  { p: 0.04, cor: [255, 250, 235],int: 0.04 },  // dia
+  { p: 0.50, cor: [255, 250, 235],int: 0.04 },  // dia (permanece até a próxima faixa)
+  { p: 0.52, cor: [235, 128, 68], int: 0.42 },  // linha do crepúsculo
+  { p: 0.54, cor: [20, 25, 54],   int: 0.55 },  // noite
+  { p: 1.00, cor: [20, 25, 54],   int: 0.55 }   // noite (fecha o ciclo)
+];
+function amostrarCiclo(fase) {
+  for (let i = 0; i < PARADAS_CEU.length - 1; i++) {
+    const a = PARADAS_CEU[i], b = PARADAS_CEU[i + 1];
+    if (fase >= a.p && fase <= b.p) {
+      const t = (fase - a.p) / (b.p - a.p);
+      return { cor: mix(a.cor, b.cor, t), int: a.int + (b.int - a.int) * t };
+    }
+  }
+  return { cor: PARADAS_CEU[0].cor, int: PARADAS_CEU[0].int };
+}
 
 /* ---------- utilidades de cor ---------- */
 function hexToRgb(h) {
@@ -89,7 +114,13 @@ class MapRenderer {
     // usuário arrasta uma região. Essencial para não travar no celular.
     this.rascunho = false;
     this.toque = false;
+    // Ponto de partida dos efeitos atmosféricos (ciclo dia/noite e nuvens),
+    // usado como referência de tempo para as animações contínuas.
+    this.tempoInicial = this._agora();
+    this._nuvens = null;
   }
+
+  _agora() { return (typeof performance !== "undefined" ? performance.now() : Date.now()); }
 
   get t() { return TEMAS[this.tema]; }
 
@@ -308,6 +339,9 @@ class MapRenderer {
     if (L.cidades.visivel) this._cidades(ctx);
     if (L.rotulos.visivel) this._rotulos(ctx);
     if (this.mostrarPontos) this._pontosRegiao(ctx);
+
+    this._cicloDiaNoite(ctx, W, H);
+    this._sombraNuvens(ctx, W, H);
 
     this._vinheta(ctx, W, H);
     ctx.restore();
@@ -559,6 +593,152 @@ class MapRenderer {
         ctx.arc(r.x, r.y, r.peso * this.world.meta.escalaGlobal * this.camadas.bioma.fator, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
+  /* ---------- ciclo de dia e noite: linha de varredura da direita p/ esquerda ----------
+     Em vez de tingir o mapa inteiro de uma vez, a transição dia/noite é uma FAIXA
+     que atravessa o mapa (sentido direita->esquerda) lentamente. Fora da faixa, o
+     mapa fica uniformemente em pleno dia ou em noite cheia. */
+  _cicloDiaNoite(ctx, W, H) {
+    const cam = this.camadas.diaNoite;
+    if (!cam || !cam.visivel || cam.opacidade <= 0) return;
+
+    const PERIODO = 480000;      // 8 minutos por ciclo completo (bem lento)
+    const P = W * 2.4;           // comprimento espacial do ciclo (dia+noite+faixas)
+    const vel = P / PERIODO;     // px/ms
+    const deslocamento = (this._agora() - this.tempoInicial) * vel;
+
+    const faseEm = x => {
+      const f = ((deslocamento + x) / P) % 1;
+      return f < 0 ? f + 1 : f;
+    };
+
+    // paradas exatas de PARADAS_CEU que caem dentro da janela visível [0,W],
+    // para uma faixa de transição nítida (sem depender de amostragem grosseira)
+    const paradas = [];
+    const kMin = Math.floor(deslocamento / P) - 1;
+    const kMax = Math.ceil((deslocamento + W) / P) + 1;
+    for (let k = kMin; k <= kMax; k++) {
+      for (const s of PARADAS_CEU) {
+        const x = (k + s.p) * P - deslocamento;
+        if (x >= 0 && x <= W) paradas.push({ x, cor: s.cor, int: s.int });
+      }
+    }
+    const b0 = amostrarCiclo(faseEm(0)), bW = amostrarCiclo(faseEm(W));
+    paradas.unshift({ x: 0, cor: b0.cor, int: b0.int });
+    paradas.push({ x: W, cor: bW.cor, int: bW.int });
+    paradas.sort((a, b) => a.x - b.x);
+
+    const grad = ctx.createLinearGradient(0, 0, W, 0);
+    let ultimo = -1;
+    for (const s of paradas) {
+      let offset = s.x / W;
+      if (offset <= ultimo) offset = Math.min(1, ultimo + 0.0002);
+      ultimo = offset;
+      grad.addColorStop(offset, rgba(s.cor, s.int * cam.opacidade));
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  /* ---------- sombras de nuvens: manchas pixeladas na mesma malha do terreno ----------
+     Em vez de gradientes suaves, a sombra é rasterizada nas mesmas células da grade
+     usada para pintar o bioma — mesma "granulação" do território, com contorno
+     nítido em dois níveis (núcleo escuro + borda) em vez de um desvanecimento. */
+  /* Cada nuvem é um AGLOMERADO de vários círculos ("caroços") sobrepostos ao
+     redor de um centro comum — o formato clássico de nuvem-de-círculos — em
+     vez de um único círculo isolado. O grupo inteiro deriva junto. */
+  _gerarNuvens() {
+    const W = this.world.meta.largura, H = this.world.meta.altura;
+    const seed = (this.world.meta.seed | 0) + 7919;
+    const qtdGrupos = 5;
+    const grupos = [];
+    for (let i = 0; i < qtdGrupos; i++) {
+      const raioBase = (0.075 + hash2(i, 3, seed) * 0.075) * Math.max(W, H);
+      const nCarocos = 5 + Math.floor(hash2(i, 6, seed) * 4); // 5..8 caroços
+      const carocos = [];
+      let extensao = 0;
+      for (let j = 0; j < nCarocos; j++) {
+        const ang = hash2(i, 100 + j, seed) * Math.PI * 2;
+        const dist = hash2(i, 200 + j, seed) * raioBase * 1.05;
+        const r = raioBase * (0.5 + hash2(i, 300 + j, seed) * 0.55);
+        const dx = Math.cos(ang) * dist;
+        const dy = Math.sin(ang) * dist * 0.6; // achata: nuvens são mais largas que altas
+        carocos.push({ dx, dy, r });
+        extensao = Math.max(extensao, Math.hypot(dx, dy) + r);
+      }
+      grupos.push({
+        x: hash2(i, 1, seed) * W,
+        y: hash2(i, 2, seed) * H,
+        ang: hash2(i, 4, seed) * Math.PI * 2,
+        vel: (0.006 + hash2(i, 5, seed) * 0.010) * (Math.max(W, H) / 1000),
+        carocos,
+        extensao
+      });
+    }
+    return grupos;
+  }
+  _sombraNuvens(ctx, W, H) {
+    const cam = this.camadas.nuvens;
+    if (!cam || !cam.visivel || cam.opacidade <= 0 || !this.grid) return;
+    if (!this._nuvens) this._nuvens = this._gerarNuvens();
+    const dt = this._agora() - this.tempoInicial;
+    const margem = Math.max(W, H) * 0.3;
+    const perW = W + margem * 2, perH = H + margem * 2;
+
+    const grupos = this._nuvens.map(g => {
+      const dx = Math.cos(g.ang) * g.vel * dt;
+      const dy = Math.sin(g.ang) * g.vel * dt;
+      return {
+        cx: (((g.x + dx + margem) % perW) + perW) % perW - margem,
+        cy: (((g.y + dy + margem) % perH) + perH) % perH - margem,
+        extensao: g.extensao,
+        carocos: g.carocos
+      };
+    });
+
+    const res = this.grid.res;             // mesma granulação usada no terreno
+    const cols = Math.ceil(W / res), rows = Math.ceil(H / res);
+    const nivelDe = (px, py) => {
+      let m = 0;
+      for (const g of grupos) {
+        if (Math.abs(px - g.cx) > g.extensao || Math.abs(py - g.cy) > g.extensao) continue;
+        for (const c of g.carocos) {
+          const t = 1 - Math.hypot(px - (g.cx + c.dx), py - (g.cy + c.dy)) / c.r;
+          if (t > m) m = t;
+        }
+      }
+      return m;
+    };
+    const estadoDe = (cx, cy) => {
+      const n = nivelDe(cx, cy);
+      return n > 0.55 ? 2 : n > 0.20 ? 1 : 0;
+    };
+
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    const corNucleo = `rgba(26,28,38,${0.68 * cam.opacidade})`;
+    const corBorda = `rgba(48,51,64,${0.36 * cam.opacidade})`;
+    for (let gy = 0; gy < rows; gy++) {
+      const cy = gy * res + res / 2;
+      let inicio = -1, estadoAtual = -1;
+      for (let gx = 0; gx <= cols; gx++) {
+        const e = gx < cols ? estadoDe(gx * res + res / 2, cy) : -1;
+        if (e !== estadoAtual) {
+          if (inicio >= 0 && estadoAtual > 0) {
+            ctx.fillStyle = estadoAtual === 2 ? corNucleo : corBorda;
+            ctx.fillRect(inicio * res, gy * res, (gx - inicio) * res, res);
+          }
+          inicio = gx;
+          estadoAtual = e;
+        }
       }
     }
     ctx.restore();
