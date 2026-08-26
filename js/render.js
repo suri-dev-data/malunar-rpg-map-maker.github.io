@@ -990,6 +990,21 @@ class MapRenderer {
 
   /* ---------- interação ---------- */
   /** @param {number} [folga] multiplicador do alvo de toque (2 no dedo, 1 no mouse) */
+  // hit-test restrito a personagens — usado no modo jogador, para que um pino
+  // nunca perca a prioridade para uma cidade/região por baixo dele (acharEm
+  // normal testa cidades antes de personagens, e personagens costumam ficar
+  // bem em cima de uma cidade)
+  acharPersonagemEm(x, y, folga) {
+    const k = this.view.k;
+    const f = folga || 1;
+    const tolC = 12 * f / k;
+    for (const pz of this.world.personagens) {
+      const p = this.posPersonagem(pz);
+      if (Math.hypot(p.x - x, p.y - y) < tolC) return { tipo: "personagem", id: pz.id };
+    }
+    return null;
+  }
+
   acharEm(x, y, folga) {
     const k = this.view.k;
     const f = folga || 1;

@@ -37,6 +37,29 @@ function ligarDeslize(input) {
 }
 
 /* =============================================================
+   MODO JOGADOR / MESTRE
+   -------------------------------------------------------------
+   No modo jogador a pessoa só pode arrastar personagens no mapa: os
+   painéis de camadas/edição ficam ocultos (CSS) e as demais interações
+   do mapa — arrastar regiões/cidades/fendas, menu de contexto, excluir
+   com Delete, salvar/carregar/restaurar o mundo — são desativadas aqui.
+   ============================================================= */
+let modoJogador = localStorage.getItem("malunar_modo_jogador") === "1";
+
+function aplicarModoJogador() {
+  document.body.classList.toggle("modo-jogador", modoJogador);
+  const btn = $("#btnModo");
+  btn.textContent = "Modo: " + (modoJogador ? "Jogador" : "Mestre");
+  btn.classList.toggle("jogador", modoJogador);
+  btn.title = modoJogador
+    ? "No modo jogador só é possível mover os personagens no mapa"
+    : "No modo mestre todas as ferramentas de edição ficam disponíveis";
+  ["#btnSalvar", "#btnCarregar", "#btnReset"].forEach(sel => { $(sel).disabled = modoJogador; });
+  if (modoJogador) { R.selecionado = null; fecharMenuContexto(); }
+  redimensionar();
+}
+
+/* =============================================================
    PAINEL DE CAMADAS
    ============================================================= */
 const CAMADA_TEM_FATOR = {
@@ -851,10 +874,16 @@ canvas.addEventListener("pointerdown", e => {
   if (e.button === 1 || espaco || e.shiftKey) { panning = true; canvas.classList.add("arrastando"); return; }
 
   const m = R.telaParaMundo(px, py);
-  const alvo = R.acharEm(m.x, m.y, e.pointerType === "mouse" ? 1 : 2.2);
+  // no modo jogador o alvo só pode ser um personagem (nunca perde pro que estiver por baixo)
+  const alvo = modoJogador
+    ? R.acharPersonagemEm(m.x, m.y, e.pointerType === "mouse" ? 1 : 2.2)
+    : R.acharEm(m.x, m.y, e.pointerType === "mouse" ? 1 : 2.2);
   if (alvo) {
     R.selecionado = alvo;
-    if (alvo.tipo === "regiao") {
+    const podeArrastar = alvo.tipo === "personagem" || !modoJogador; // modo jogador só move personagens
+    if (!podeArrastar) {
+      panning = true; canvas.classList.add("arrastando");
+    } else if (alvo.tipo === "regiao") {
       const r = world.regioes.find(x => x.id === alvo.id);
       const alcance = (e.pointerType === "mouse" ? 14 : 30) / R.view.k;
       if (Math.hypot(r.x - m.x, r.y - m.y) < alcance) {
@@ -973,6 +1002,7 @@ canvas.addEventListener("pointercancel", terminar);
 canvas.addEventListener("lostpointercapture", e => { if (ponteiros.has(e.pointerId)) terminar(e); });
 canvas.addEventListener("contextmenu", e => {
   e.preventDefault();
+  if (modoJogador) return; // sem menu de contexto no modo jogador
   abrirMenuContextoDoEvento(e);
 });
 
@@ -994,7 +1024,7 @@ window.addEventListener("keydown", e => {
   if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
     espaco = true; e.preventDefault();
   }
-  if (e.key === "Delete" && R.selecionado && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+  if (e.key === "Delete" && !modoJogador && R.selecionado && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
     const s = R.selecionado;
     if (s.tipo === "cidade") world.cidades = world.cidades.filter(c => c.id !== s.id);
     if (s.tipo === "personagem") world.personagens = world.personagens.filter(p => p.id !== s.id);
@@ -1009,7 +1039,9 @@ window.addEventListener("keyup", e => { if (e.code === "Space") espaco = false; 
 const tip = $("#tooltip");
 function mostrarTooltip(px, py) {
   const m = R.telaParaMundo(px, py);
-  const alvo = R.acharEm(m.x, m.y, dedo ? 2.2 : 1);
+  const alvo = modoJogador
+    ? R.acharPersonagemEm(m.x, m.y, dedo ? 2.2 : 1)
+    : R.acharEm(m.x, m.y, dedo ? 2.2 : 1);
   if (!alvo) { tip.style.display = "none"; return; }
   let html = "";
   if (alvo.tipo === "regiao") {
@@ -1081,6 +1113,11 @@ function atualizarCamposDoItem(alvo) {
 /* =============================================================
    TOPO: tema, enquadrar, exportar, salvar, carregar, restaurar
    ============================================================= */
+$("#btnModo").onclick = () => {
+  modoJogador = !modoJogador;
+  localStorage.setItem("malunar_modo_jogador", modoJogador ? "1" : "0");
+  aplicarModoJogador();
+};
 $("#btnTema").onclick = () => {
   R.tema = R.tema === "pergaminho" ? "sombrio" : "pergaminho";
   $("#btnTema").textContent = "Tema: " + TEMAS[R.tema].nome;
@@ -1236,6 +1273,7 @@ ajustarAjuda();
 R.ajustarTamanho();
 R.reconstruir();
 R.enquadrar();
+aplicarModoJogador();
 
 // Redesenho periódico só para os efeitos atmosféricos (ciclo dia/noite e
 // sombra de nuvens) continuarem transicionando mesmo sem interação do
